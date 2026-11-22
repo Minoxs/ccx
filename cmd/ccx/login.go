@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -142,7 +141,5 @@ func loginArgs(email string) []string {
 	if email == "" {
 		return args
 	}
-	// The sign-in page decodes the value once more than Claude Code encodes it,
-	// which turns a raw + into a space
-	return append(args, "--email", url.QueryEscape(email))
+	return append(args, "--email", email)
 }
