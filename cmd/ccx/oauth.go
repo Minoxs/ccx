@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"time"
 )
 
@@ -38,6 +39,13 @@ func parseCreds(raw json.RawMessage) (oauthCreds, error) {
 
 func (c oauthCreds) expired() bool {
 	return time.Now().Add(refreshSkew).UnixMilli() >= c.ExpiresAt
+}
+
+func oauthClientID() string {
+	if v := os.Getenv("CCX_OAUTH_CLIENT_ID"); v != "" {
+		return v
+	}
+	return defaultClientID
 }
 
 type tokenResponse struct {
@@ -82,4 +90,23 @@ func refresh(c oauthCreds, clientID string) (oauthCreds, error) {
 	}
 	c.ExpiresAt = time.Now().Add(time.Duration(tr.ExpiresIn) * time.Second).UnixMilli()
 	return c, nil
+}
+
+// rotateToken refreshes prof's access token and saves the rotated pair to the
+// profile, which must happen because the old refresh token is dead once the
+// refresh succeeds
+func (p paths) rotateToken(prof Profile, creds oauthCreds) (Profile, oauthCreds, error) {
+	fresh, err := refresh(creds, oauthClientID())
+	if err != nil {
+		return prof, creds, err
+	}
+	raw, err := json.Marshal(fresh)
+	if err != nil {
+		return prof, creds, err
+	}
+	prof.Identity.Credentials = raw
+	if err := p.saveProfile(prof); err != nil {
+		return prof, creds, err
+	}
+	return prof, fresh, nil
 }

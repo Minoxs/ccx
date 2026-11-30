@@ -37,8 +37,7 @@ type usageSnapshot struct {
 // sole refresher of every stored account, so refresh-token rotation never
 // collides with Claude Code.
 type manager struct {
-	p        paths
-	clientID string
+	p paths
 
 	autostart bool
 
@@ -100,13 +99,8 @@ func (p paths) writeActive(name string) error {
 }
 
 func newManager(p paths) *manager {
-	clientID := defaultClientID
-	if v := os.Getenv("CCX_OAUTH_CLIENT_ID"); v != "" {
-		clientID = v
-	}
 	m := &manager{
 		p:            p,
-		clientID:     clientID,
 		active:       p.readActive(),
 		usage:        map[string]usageSnapshot{},
 		limitedUntil: map[string]time.Time{},
@@ -277,19 +271,11 @@ func (m *manager) tokenFor(name string) (string, error) {
 		return creds.AccessToken, nil
 	}
 
-	fresh, err := refresh(creds, m.clientID)
+	prof, fresh, err := m.p.rotateToken(prof, creds)
 	if err != nil {
 		return "", err
 	}
-	raw, err := json.Marshal(fresh)
-	if err != nil {
-		return "", err
-	}
-	prof.Identity.Credentials = raw
-	if err := m.p.saveProfile(prof); err != nil {
-		return "", err
-	}
-	if err := m.p.writeLiveCreds(accountUUID(prof.Identity.OAuthAccount), raw); err != nil {
+	if err := m.p.writeLiveCreds(accountUUID(prof.Identity.OAuthAccount), prof.Identity.Credentials); err != nil {
 		log.Printf("account %s: write live credentials: %v", name, err)
 	}
 	log.Printf("account %s: refreshed token", name)
