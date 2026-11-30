@@ -163,6 +163,10 @@ func cmdUse(p paths, args []string) error {
 	if err != nil {
 		return err
 	}
+	prof, err = withFreshToken(p, prof)
+	if err != nil {
+		return err
+	}
 	hold := pinState{Name: name}
 	hold.Until, _ = sessionReset(p.readSnapshots()[name], time.Now())
 	if err := writePin(p.holdFile(), hold); err != nil {
@@ -181,6 +185,24 @@ func cmdUse(p paths, args []string) error {
 	}
 	fmt.Printf("switched to %q (%s)\n", prof.Name, prof.Email)
 	return nil
+}
+
+// withFreshToken refreshes prof's access token when it has expired, so a
+// Claude Code session reading the live login after ccx use starts with a
+// working token
+func withFreshToken(p paths, prof Profile) (Profile, error) {
+	creds, err := parseCreds(prof.Identity.Credentials)
+	if err != nil {
+		return prof, err
+	}
+	if !creds.expired() {
+		return prof, nil
+	}
+	prof, _, err = p.rotateToken(prof, creds)
+	if err != nil {
+		return prof, fmt.Errorf("refresh %s: %w; run: ccx login %s", prof.Name, err, prof.Name)
+	}
+	return prof, nil
 }
 
 // controlSwitch asks a running proxy to flip the active account. Returns false
