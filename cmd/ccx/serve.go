@@ -242,8 +242,8 @@ func (m *manager) soonestReset() (time.Time, bool) {
 }
 
 // loadCreds returns the named profile and its parsed credentials. It reads disk
-// every time because ccx use adopts rotated tokens into profiles behind the
-// proxy's back.
+// every time because Claude Code and ccx use rotate tokens behind the proxy's
+// back.
 func (m *manager) loadCreds(name string) (Profile, oauthCreds, error) {
 	prof, err := m.p.loadProfile(name)
 	if err != nil {
@@ -269,9 +269,6 @@ func (m *manager) tokenFor(name string) (string, error) {
 	m.refreshMu.Lock()
 	defer m.refreshMu.Unlock()
 
-	// Claude Code may have already rotated this account's refresh token on
-	// disk, which leaves the profile's copy dead
-	m.reconcileLive()
 	prof, creds, err := m.loadCreds(name)
 	if err != nil {
 		return "", err

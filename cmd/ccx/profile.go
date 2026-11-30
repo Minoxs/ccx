@@ -46,7 +46,17 @@ func (p paths) saveProfile(prof Profile) error {
 	return os.WriteFile(p.profilePath(prof.Name), data, 0o600)
 }
 
+// loadProfile returns the named profile carrying the newest credentials for its
+// account, which are the live login's when Claude Code refreshed them last
 func (p paths) loadProfile(name string) (Profile, error) {
+	prof, err := p.readProfile(name)
+	if err != nil {
+		return Profile{}, err
+	}
+	return p.withLive(prof), nil
+}
+
+func (p paths) readProfile(name string) (Profile, error) {
 	data, err := os.ReadFile(p.profilePath(name))
 	if err != nil {
 		if os.IsNotExist(err) {

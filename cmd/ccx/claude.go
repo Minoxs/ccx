@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -96,43 +97,56 @@ func (p paths) applyLive(prof Profile) error {
 	return writeObject(p.credsJSON, creds)
 }
 
-// adoptLive copies the live login's credentials into the profile for the same
-// account when the live blob is the newer of the two. Claude Code talking
-// straight to Anthropic refreshes the live account and rotates its single-use
-// refresh token, leaving the profile holding a dead one. It returns the name of
-// the profile it updated, or "" when there was nothing to adopt.
-func (p paths) adoptLive() (string, error) {
+// withLive swaps in the live login's credentials when prof is the account
+// logged in on disk and the live blob is the newer of the two. Claude Code
+// talking straight to Anthropic refreshes the live account and rotates its
+// single-use refresh token, leaving the profile holding a dead one.
+func (p paths) withLive(prof Profile) Profile {
+	uuid := accountUUID(prof.Identity.OAuthAccount)
+	if uuid == "" {
+		return prof
+	}
 	live, err := p.captureLive()
 	if err != nil {
-		return "", nil
+		return prof
+	}
+	if accountUUID(live.OAuthAccount) != uuid {
+		return prof
 	}
 	liveCreds, err := parseCreds(live.Credentials)
 	if err != nil {
-		return "", nil
+		return prof
 	}
-	uuid := accountUUID(live.OAuthAccount)
-	if uuid == "" {
-		return "", nil
+	stored, err := parseCreds(prof.Identity.Credentials)
+	if err != nil {
+		return prof
 	}
+	if liveCreds.RefreshToken == stored.RefreshToken {
+		return prof
+	}
+	if liveCreds.ExpiresAt <= stored.ExpiresAt {
+		return prof
+	}
+	prof.Identity.Credentials = live.Credentials
+	return prof
+}
+
+// adoptLive persists the live login's credentials into the matching profile,
+// for when the live login is about to be overwritten. It returns the name of
+// the profile it updated, or "" when there was nothing to adopt.
+func (p paths) adoptLive() (string, error) {
 	profs, err := p.listProfiles()
 	if err != nil {
 		return "", err
 	}
 	for _, prof := range profs {
-		if accountUUID(prof.Identity.OAuthAccount) != uuid {
+		stored, err := p.readProfile(prof.Name)
+		if err != nil {
 			continue
 		}
-		stored, err := parseCreds(prof.Identity.Credentials)
-		if err != nil {
-			return "", nil
+		if bytes.Equal(stored.Identity.Credentials, prof.Identity.Credentials) {
+			continue
 		}
-		if liveCreds.RefreshToken == stored.RefreshToken {
-			return "", nil
-		}
-		if liveCreds.ExpiresAt <= stored.ExpiresAt {
-			return "", nil
-		}
-		prof.Identity.Credentials = live.Credentials
 		if err := p.saveProfile(prof); err != nil {
 			return "", err
 		}
