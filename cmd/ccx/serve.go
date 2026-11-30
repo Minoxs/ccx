@@ -780,9 +780,6 @@ func resetAfter(resp *http.Response) time.Time {
 
 func handleControl(mgr *manager, upstream *url.URL, beta string, w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
-	case "/ccx/refresh":
-		mgr.refreshAll(upstream, beta)
-		handleUsage(mgr, upstream, beta, w)
 	case "/ccx/switch":
 		name := strings.TrimSpace(r.URL.Query().Get("name"))
 		if name == "" {
@@ -800,25 +797,6 @@ func handleControl(mgr *manager, upstream *url.URL, beta string, w http.Response
 		handleUsage(mgr, upstream, beta, w)
 	default:
 		http.NotFound(w, r)
-	}
-}
-
-// refreshAll re-pings the accounts whose usage window is already open so ccx
-// usage reflects live limits. It leaves a closed window alone: priming one would
-// force it open and collapse the autostart stagger.
-func (m *manager) refreshAll(upstream *url.URL, beta string) {
-	profs, err := m.p.listProfiles()
-	if err != nil {
-		return
-	}
-	now := time.Now()
-	for _, prof := range profs {
-		if !m.windowRunning(prof.Name, now) {
-			continue
-		}
-		if err := m.prime(upstream, beta, prof.Name); err != nil {
-			log.Printf("refresh %s: %v", prof.Name, err)
-		}
 	}
 }
 

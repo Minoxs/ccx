@@ -61,7 +61,7 @@ ccx use <name>           hold <name> until its 5h reset; a running proxy flips l
 ccx rm <name>            delete a saved profile
 ccx burn [name|--off]    spend <name> first until its weekly window resets
 ccx serve [--port N]     run the proxy; --autostart to stagger account windows
-ccx usage [--refresh]    live per-account usage; --refresh re-pings open windows
+ccx usage                live per-account usage
 ccx env [bash]           print the env vars pointing Claude Code at the proxy
 ccx ping [-v]            exit 0 if the proxy is up
 ccx install              start the proxy at logon (Windows Scheduled Task)

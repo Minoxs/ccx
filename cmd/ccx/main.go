@@ -24,7 +24,6 @@ const usage = `ccx: switch Claude accounts inside a live session, via a local pr
   ccx burn [name|--off]    spend <name> first until its weekly window resets
   ccx serve [--port N]     run the proxy; add --autostart to stagger account windows
   ccx usage                live per-account usage, or the last observed when the query fails
-  ccx usage --refresh      refresh open-window accounts, then show live usage
   ccx env [bash]           print the env vars that point Claude Code at the proxy
   ccx ping [-v]            exit 0 if the proxy is up, non-zero otherwise
   ccx install              start the proxy at logon (Windows scheduled task)
@@ -71,7 +70,7 @@ func run(args []string) error {
 	case "env":
 		return cmdEnv(args[1:])
 	case "usage":
-		return cmdUsage(p, args[1:])
+		return cmdUsage(p)
 	case "ping":
 		return cmdPing(args[1:])
 	case "install":
@@ -234,24 +233,15 @@ type usageAccount struct {
 	LiveError  string                `json:"liveError"`
 }
 
-func cmdUsage(p paths, args []string) error {
+func cmdUsage(p paths) error {
 	port := defaultPort
 	if v := os.Getenv("CCX_PORT"); v != "" {
 		port = v
 	}
-	refresh := false
-	for _, a := range args {
-		if a == "--refresh" || a == "-r" {
-			refresh = true
-		}
-	}
 
-	accounts, err := fetchUsage(port, refresh)
+	accounts, err := fetchUsage(port)
 	proxyUp := err == nil
 	if err != nil {
-		if refresh {
-			return fmt.Errorf("no proxy on port %s; refresh needs it running", port)
-		}
 		if accounts, err = readUsageDisk(p); err != nil {
 			return err
 		}
@@ -285,12 +275,8 @@ func cmdUsage(p paths, args []string) error {
 	return nil
 }
 
-func fetchUsage(port string, refresh bool) (map[string]usageAccount, error) {
-	path := "/ccx/usage"
-	if refresh {
-		path = "/ccx/refresh"
-	}
-	resp, err := http.Get("http://127.0.0.1:" + port + path)
+func fetchUsage(port string) (map[string]usageAccount, error) {
+	resp, err := http.Get("http://127.0.0.1:" + port + "/ccx/usage")
 	if err != nil {
 		return nil, err
 	}
