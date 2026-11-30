@@ -102,6 +102,37 @@ func liveFromProfile(p paths, name string, upstream *url.URL, beta string) (map[
 	return fetchLive(upstream, beta, creds.AccessToken)
 }
 
+// loginWarning is how close a refresh token deadline gets before ccx usage
+// flags the account for a new sign-in
+const loginWarning = 3 * 24 * time.Hour
+
+// refreshDeadline is when the account's refresh token dies. Refreshing never
+// moves it later, so only a new sign-in brings the account back.
+func refreshDeadline(prof Profile) (time.Time, bool) {
+	creds, err := parseCreds(prof.Identity.Credentials)
+	if err != nil {
+		return time.Time{}, false
+	}
+	if creds.RefreshTokenExpiresAt == 0 {
+		return time.Time{}, false
+	}
+	return time.UnixMilli(creds.RefreshTokenExpiresAt), true
+}
+
+func renderDeadline(name, deadline string, now time.Time) {
+	t, err := parseObserved(deadline)
+	if err != nil {
+		return
+	}
+	value := t.Local().Format("Jan 2 15:04 MST") + " (in " + shortDur(t.Sub(now)) + ")"
+	if !t.After(now) {
+		value = "EXPIRED, run: ccx login " + name
+	} else if t.Sub(now) < loginWarning {
+		value += "  EXPIRING, run: ccx login " + name
+	}
+	fmt.Printf("    %-24s %s\n", "refresh token", value)
+}
+
 var windowLabel = strings.NewReplacer("five_hour", "5h", "seven_day", "7d", "_", " ")
 
 func renderLive(windows map[string]liveWindow, now time.Time) {

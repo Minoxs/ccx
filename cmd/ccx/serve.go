@@ -820,6 +820,9 @@ func handleUsage(mgr *manager, upstream *url.URL, beta string, w http.ResponseWr
 		if t, ok := mgr.nextPrime(prof.Name, now); ok {
 			entry["nextPrime"] = t
 		}
+		if t, ok := refreshDeadline(prof); ok {
+			entry["refreshBy"] = t
+		}
 		live, err := mgr.liveUsage(upstream, beta, prof.Name)
 		if err != nil {
 			entry["liveError"] = err.Error()

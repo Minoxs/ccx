@@ -231,6 +231,7 @@ type usageAccount struct {
 	NextPrime  string                `json:"nextPrime"`
 	Live       map[string]liveWindow `json:"live"`
 	LiveError  string                `json:"liveError"`
+	RefreshBy  string                `json:"refreshBy"`
 }
 
 func cmdUsage(p paths) error {
@@ -303,6 +304,9 @@ func readUsageDisk(p paths) (map[string]usageAccount, error) {
 	out := map[string]usageAccount{}
 	for _, prof := range profs {
 		acc := usageAccount{Email: prof.Email, Active: liveUUID != "" && accountUUID(prof.Identity.OAuthAccount) == liveUUID}
+		if t, ok := refreshDeadline(prof); ok {
+			acc.RefreshBy = t.Format(time.RFC3339Nano)
+		}
 		if snap, ok := snaps[prof.Name]; ok {
 			acc.ObservedAt = snap.ObservedAt.Format(time.RFC3339Nano)
 			acc.Model = snap.Model
@@ -349,6 +353,7 @@ func renderUsage(accounts map[string]usageAccount, burn string) {
 			fmt.Printf("    %-24s %s\n", "CACHED", "live query failed: "+reason)
 			renderCached(a, now)
 		}
+		renderDeadline(name, a.RefreshBy, now)
 		if t, err := parseObserved(a.NextPrime); err == nil {
 			fmt.Printf("    %-24s %s\n", "next prime", humanReset(t, now))
 		}
