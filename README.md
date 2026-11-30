@@ -83,7 +83,9 @@ ccx use dev
 
 ## Usage
 
-`ccx usage` asks Anthropic for each account's utilization through the same undocumented endpoint Claude Code's `/usage` hits. It does not send a message, so checking an idle account does not open its window. Since it's undocumented, expect it to break at some point. When the query fails for an account, that account is marked `CACHED` and shows the rate-limit headers from its last forwarded request instead. With the proxy down, an account whose token has expired always comes back `CACHED`.
+`ccx usage` asks Anthropic for each account's utilization through the same undocumented endpoint Claude Code's `/usage` hits. It does not send a message, so checking an idle account does not open its window. Since it's undocumented, expect it to break at some point. When the query fails for an account, that account is marked `CACHED` and shows the rate-limit headers from its last forwarded request instead. With the proxy down, an account whose token has expired always comes back `CACHED`. `ccx use` refreshes an expired token before switching, so that's the cheap way to wake one up.
+
+Each account also shows when its refresh token dies. Refreshing doesn't push that date out, only a new sign-in does, so when it says `EXPIRING` run `ccx login <name>` before it gets there.
 
 ```powershell
 ccx usage
