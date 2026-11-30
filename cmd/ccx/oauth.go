@@ -49,9 +49,10 @@ func oauthClientID() string {
 }
 
 type tokenResponse struct {
-	AccessToken  string `json:"access_token"`
-	RefreshToken string `json:"refresh_token"`
-	ExpiresIn    int64  `json:"expires_in"` // seconds
+	AccessToken           string `json:"access_token"`
+	RefreshToken          string `json:"refresh_token"`
+	ExpiresIn             int64  `json:"expires_in"`               // seconds
+	RefreshTokenExpiresIn int64  `json:"refresh_token_expires_in"` // seconds
 }
 
 // refresh exchanges the rotating refresh token for a fresh access token. The
@@ -89,6 +90,12 @@ func refresh(c oauthCreds, clientID string) (oauthCreds, error) {
 		c.RefreshToken = tr.RefreshToken
 	}
 	c.ExpiresAt = time.Now().Add(time.Duration(tr.ExpiresIn) * time.Second).UnixMilli()
+	// A rotated refresh token inherits the deadline set at sign-in, so the
+	// stored deadline only ever moves earlier, matching Claude Code
+	if c.RefreshTokenExpiresAt > 0 && tr.RefreshTokenExpiresIn > 0 {
+		next := time.Now().Add(time.Duration(tr.RefreshTokenExpiresIn) * time.Second).UnixMilli()
+		c.RefreshTokenExpiresAt = min(c.RefreshTokenExpiresAt, next)
+	}
 	return c, nil
 }
 
