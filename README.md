@@ -61,7 +61,7 @@ ccx use <name>           hold <name> until its 5h reset; a running proxy flips l
 ccx rm <name>            delete a saved profile
 ccx burn [name|--off]    spend <name> first until its weekly window resets
 ccx serve [--port N]     run the proxy; --autostart to stagger account windows
-ccx usage [--refresh]    per-account rate-limit usage; --refresh re-pings open windows
+ccx usage [--refresh]    live per-account usage; --refresh re-pings open windows
 ccx env [bash]           print the env vars pointing Claude Code at the proxy
 ccx ping [-v]            exit 0 if the proxy is up
 ccx install              start the proxy at logon (Windows Scheduled Task)
@@ -79,6 +79,14 @@ Give it an email and a name that is not saved yet, and it adds that account as a
 ccx login dev
 ccx login dev2 dev2+claude@mino.one
 ccx use dev
+```
+
+## Usage
+
+`ccx usage` asks Anthropic for each account's utilization through the same undocumented endpoint Claude Code's `/usage` hits. It does not send a message, so checking an idle account does not open its window. Since it's undocumented, expect it to break at some point. When the query fails for an account, that account is marked `CACHED` and shows the rate-limit headers from its last forwarded request instead. With the proxy down, an account whose token has expired always comes back `CACHED`.
+
+```powershell
+ccx usage
 ```
 
 ## Burn
