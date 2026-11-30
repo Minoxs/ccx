@@ -431,6 +431,9 @@ func shortDur(d time.Duration) string {
 	d = d.Round(time.Minute)
 	h := d / time.Hour
 	mnt := (d % time.Hour) / time.Minute
+	if h >= 24 {
+		return fmt.Sprintf("%dd%02dh", h/24, h%24)
+	}
 	if h > 0 {
 		return fmt.Sprintf("%dh%02dm", h, mnt)
 	}
