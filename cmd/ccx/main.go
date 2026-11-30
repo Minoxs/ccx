@@ -23,7 +23,7 @@ const usage = `ccx: switch Claude accounts inside a live session, via a local pr
   ccx rm <name>            delete a saved profile
   ccx burn [name|--off]    spend <name> first until its weekly window resets
   ccx serve [--port N]     run the proxy; add --autostart to stagger account windows
-  ccx usage                per-account rate-limit usage the proxy has observed
+  ccx usage                live per-account usage, or the last observed when the query fails
   ccx usage --refresh      refresh open-window accounts, then show live usage
   ccx env [bash]           print the env vars that point Claude Code at the proxy
   ccx ping [-v]            exit 0 if the proxy is up, non-zero otherwise
@@ -201,13 +201,15 @@ func controlSwitch(name string) (string, bool) {
 }
 
 type usageAccount struct {
-	Email      string            `json:"email"`
-	Active     bool              `json:"active"`
-	ObservedAt string            `json:"observedAt"`
-	Model      string            `json:"model"`
-	Context1M  bool              `json:"context1m"`
-	Headers    map[string]string `json:"headers"`
-	NextPrime  string            `json:"nextPrime"`
+	Email      string                `json:"email"`
+	Active     bool                  `json:"active"`
+	ObservedAt string                `json:"observedAt"`
+	Model      string                `json:"model"`
+	Context1M  bool                  `json:"context1m"`
+	Headers    map[string]string     `json:"headers"`
+	NextPrime  string                `json:"nextPrime"`
+	Live       map[string]liveWindow `json:"live"`
+	LiveError  string                `json:"liveError"`
 }
 
 func cmdUsage(p paths, args []string) error {
@@ -230,6 +232,18 @@ func cmdUsage(p paths, args []string) error {
 		}
 		if accounts, err = readUsageDisk(p); err != nil {
 			return err
+		}
+		upstream, err := upstreamBase()
+		if err != nil {
+			return err
+		}
+		for name, acc := range accounts {
+			live, err := liveFromProfile(p, name, upstream, oauthBeta())
+			if err != nil {
+				acc.LiveError = err.Error()
+			}
+			acc.Live = live
+			accounts[name] = acc
 		}
 	}
 	if len(accounts) == 0 {
@@ -317,31 +331,46 @@ func renderUsage(accounts map[string]usageAccount, burn string) {
 			}
 			fmt.Printf("    %-24s %s%s\n", "model", a.Model, ctx)
 		}
-		if len(a.Headers) == 0 {
-			fmt.Println("    no requests seen yet")
+		if len(a.Live) > 0 {
+			renderLive(a.Live, now)
 		} else {
-			hkeys := make([]string, 0, len(a.Headers))
-			for k := range a.Headers {
-				hkeys = append(hkeys, k)
+			reason := a.LiveError
+			if reason == "" {
+				reason = "proxy returned no live data; run ccx restart"
 			}
-			sort.Strings(hkeys)
-			for _, k := range hkeys {
-				label := strings.TrimPrefix(k, "anthropic-ratelimit-")
-				value := a.Headers[k]
-				if strings.HasSuffix(k, "reset") {
-					if t, ok := parseReset(value, now); ok {
-						value = humanReset(t, now)
-					}
-				}
-				fmt.Printf("    %-24s %s\n", label, value)
-			}
-		}
-		if t, err := parseObserved(a.ObservedAt); err == nil {
-			fmt.Printf("    seen %s ago\n", shortAgo(now.Sub(t)))
+			fmt.Printf("    %-24s %s\n", "CACHED", "live query failed: "+reason)
+			renderCached(a, now)
 		}
 		if t, err := parseObserved(a.NextPrime); err == nil {
 			fmt.Printf("    %-24s %s\n", "next prime", humanReset(t, now))
 		}
+	}
+}
+
+// renderCached prints the rate-limit headers last observed on a forwarded
+// response
+func renderCached(a usageAccount, now time.Time) {
+	if len(a.Headers) == 0 {
+		fmt.Println("    no requests seen yet")
+		return
+	}
+	hkeys := make([]string, 0, len(a.Headers))
+	for k := range a.Headers {
+		hkeys = append(hkeys, k)
+	}
+	sort.Strings(hkeys)
+	for _, k := range hkeys {
+		label := strings.TrimPrefix(k, "anthropic-ratelimit-")
+		value := a.Headers[k]
+		if strings.HasSuffix(k, "reset") {
+			if t, ok := parseReset(value, now); ok {
+				value = humanReset(t, now)
+			}
+		}
+		fmt.Printf("    %-24s %s\n", label, value)
+	}
+	if t, err := parseObserved(a.ObservedAt); err == nil {
+		fmt.Printf("    seen %s ago\n", shortAgo(now.Sub(t)))
 	}
 }
 

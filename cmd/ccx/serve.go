@@ -364,6 +364,14 @@ func (m *manager) saveUsage() {
 	_ = os.WriteFile(m.p.usageFile(), data, 0o600)
 }
 
+func (m *manager) liveUsage(upstream *url.URL, beta, account string) (map[string]liveWindow, error) {
+	token, err := m.tokenFor(account)
+	if err != nil {
+		return nil, err
+	}
+	return fetchLive(upstream, beta, token)
+}
+
 func (m *manager) usageSnapshot(account string) (usageSnapshot, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -411,18 +419,11 @@ func cmdServe(p paths, args []string) error {
 		fmt.Fprintln(os.Stderr, "ccx: log: "+err.Error())
 	}
 
-	upstreamStr := defaultUpstream
-	if v := os.Getenv("CCX_UPSTREAM"); v != "" {
-		upstreamStr = v
-	}
-	upstream, err := url.Parse(upstreamStr)
+	upstream, err := upstreamBase()
 	if err != nil {
 		return err
 	}
-	beta := defaultOAuthBeta
-	if v := os.Getenv("CCX_OAUTH_BETA"); v != "" {
-		beta = v
-	}
+	beta := oauthBeta()
 
 	mgr := newManager(p)
 	mgr.autostart = autostart
@@ -438,7 +439,7 @@ func cmdServe(p paths, args []string) error {
 	})
 
 	addr := "127.0.0.1:" + port
-	fmt.Printf("ccx proxy on http://%s  -> %s\n", addr, upstreamStr)
+	fmt.Printf("ccx proxy on http://%s  -> %s\n", addr, upstream)
 	fmt.Printf("active account: %s\n", mgr.status())
 	fmt.Printf("point Claude Code at it:\n  ANTHROPIC_BASE_URL=http://%s\n  ANTHROPIC_AUTH_TOKEN=ccx-proxy\n", addr)
 
@@ -798,7 +799,7 @@ func handleControl(mgr *manager, upstream *url.URL, beta string, w http.Response
 	switch r.URL.Path {
 	case "/ccx/refresh":
 		mgr.refreshAll(upstream, beta)
-		handleUsage(mgr, w)
+		handleUsage(mgr, upstream, beta, w)
 	case "/ccx/switch":
 		name := strings.TrimSpace(r.URL.Query().Get("name"))
 		if name == "" {
@@ -813,7 +814,7 @@ func handleControl(mgr *manager, upstream *url.URL, beta string, w http.Response
 	case "/ccx/status":
 		fmt.Fprintln(w, mgr.status())
 	case "/ccx/usage":
-		handleUsage(mgr, w)
+		handleUsage(mgr, upstream, beta, w)
 	default:
 		http.NotFound(w, r)
 	}
@@ -838,7 +839,7 @@ func (m *manager) refreshAll(upstream *url.URL, beta string) {
 	}
 }
 
-func handleUsage(mgr *manager, w http.ResponseWriter) {
+func handleUsage(mgr *manager, upstream *url.URL, beta string, w http.ResponseWriter) {
 	profs, err := mgr.p.listProfiles()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -857,6 +858,12 @@ func handleUsage(mgr *manager, w http.ResponseWriter) {
 		}
 		if t, ok := mgr.nextPrime(prof.Name, now); ok {
 			entry["nextPrime"] = t
+		}
+		live, err := mgr.liveUsage(upstream, beta, prof.Name)
+		if err != nil {
+			entry["liveError"] = err.Error()
+		} else {
+			entry["live"] = live
 		}
 		out[prof.Name] = entry
 	}
