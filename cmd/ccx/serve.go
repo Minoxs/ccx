@@ -271,12 +271,9 @@ func (m *manager) tokenFor(name string) (string, error) {
 		return creds.AccessToken, nil
 	}
 
-	prof, fresh, err := m.p.rotateToken(prof, creds)
+	_, fresh, err := m.p.rotateToken(prof, creds)
 	if err != nil {
 		return "", err
-	}
-	if err := m.p.writeLiveCreds(accountUUID(prof.Identity.OAuthAccount), prof.Identity.Credentials); err != nil {
-		log.Printf("account %s: write live credentials: %v", name, err)
 	}
 	log.Printf("account %s: refreshed token", name)
 	return fresh.AccessToken, nil

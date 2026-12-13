@@ -100,8 +100,8 @@ func refresh(c oauthCreds, clientID string) (oauthCreds, error) {
 }
 
 // rotateToken refreshes prof's access token and saves the rotated pair to the
-// profile, which must happen because the old refresh token is dead once the
-// refresh succeeds
+// profile and to the live login when it is the same account, which must happen
+// because the old refresh token is dead once the refresh succeeds
 func (p paths) rotateToken(prof Profile, creds oauthCreds) (Profile, oauthCreds, error) {
 	fresh, err := refresh(creds, oauthClientID())
 	if err != nil {
@@ -114,6 +114,9 @@ func (p paths) rotateToken(prof Profile, creds oauthCreds) (Profile, oauthCreds,
 	prof.Identity.Credentials = raw
 	if err := p.saveProfile(prof); err != nil {
 		return prof, creds, err
+	}
+	if err := p.writeLiveCreds(accountUUID(prof.Identity.OAuthAccount), raw); err != nil {
+		return prof, creds, fmt.Errorf("write live credentials: %w", err)
 	}
 	return prof, fresh, nil
 }
