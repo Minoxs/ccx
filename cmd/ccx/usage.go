@@ -85,8 +85,9 @@ func fetchLive(upstream *url.URL, beta, token string) (map[string]liveWindow, er
 	return out, nil
 }
 
-// liveFromProfile queries an account with the token already on disk. It never
-// refreshes, because the proxy is the sole refresher of stored accounts.
+// liveFromProfile queries an account without the proxy, refreshing its token
+// when expired. Only call it while the proxy is down, since the proxy
+// serializes its own refreshes and would race this one.
 func liveFromProfile(p paths, name string, upstream *url.URL, beta string) (map[string]liveWindow, error) {
 	prof, err := p.loadProfile(name)
 	if err != nil {
@@ -97,7 +98,9 @@ func liveFromProfile(p paths, name string, upstream *url.URL, beta string) (map[
 		return nil, err
 	}
 	if creds.expired() {
-		return nil, fmt.Errorf("token expired")
+		if _, creds, err = p.rotateToken(prof, creds); err != nil {
+			return nil, fmt.Errorf("refresh: %w", err)
+		}
 	}
 	return fetchLive(upstream, beta, creds.AccessToken)
 }
