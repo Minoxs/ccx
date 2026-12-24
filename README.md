@@ -91,6 +91,14 @@ Each account also shows when its refresh token dies. Refreshing doesn't push tha
 ccx usage
 ```
 
+## Inactive accounts
+
+When Anthropic refuses an account's subscription, say because it dropped to the free tier, the proxy marks it `(inactive)` in `ccx list` and `ccx usage` and stops sending it anything. The mark survives restarts. Once the account is paid for again, `ccx use` or `ccx login` brings it back.
+
+```powershell
+ccx use personal
+```
+
 ## Burn
 
 `ccx use` is where you want to be. `ccx burn` is for an account with weekly budget you know will go to waste: the proxy spends it ahead of the chosen account every time it has headroom, and falls back to the usual rotation while it is cooling down. It ends on its own when that account's weekly window resets. **Proxy only.**
