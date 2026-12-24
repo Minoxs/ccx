@@ -102,7 +102,11 @@ func cmdList(p paths) error {
 		if prof.Name == active && active != "" {
 			mark = "*"
 		}
-		fmt.Printf("%s %-16s %s\n", mark, prof.Name, prof.Email)
+		state := ""
+		if prof.Inactive {
+			state = " (inactive)"
+		}
+		fmt.Printf("%s %-16s %s%s\n", mark, prof.Name, prof.Email, state)
 	}
 	return nil
 }
@@ -230,6 +234,7 @@ func controlSwitch(name string) (string, bool) {
 type usageAccount struct {
 	Email      string                `json:"email"`
 	Active     bool                  `json:"active"`
+	Inactive   bool                  `json:"inactive"`
 	ObservedAt string                `json:"observedAt"`
 	Model      string                `json:"model"`
 	Context1M  bool                  `json:"context1m"`
@@ -257,6 +262,9 @@ func cmdUsage(p paths) error {
 			return err
 		}
 		for name, acc := range accounts {
+			if acc.Inactive {
+				continue
+			}
 			live, err := liveFromProfile(p, name, upstream, oauthBeta())
 			if err != nil {
 				acc.LiveError = err.Error()
@@ -309,7 +317,7 @@ func readUsageDisk(p paths) (map[string]usageAccount, error) {
 	}
 	out := map[string]usageAccount{}
 	for _, prof := range profs {
-		acc := usageAccount{Email: prof.Email, Active: liveUUID != "" && accountUUID(prof.Identity.OAuthAccount) == liveUUID}
+		acc := usageAccount{Email: prof.Email, Inactive: prof.Inactive, Active: liveUUID != "" && accountUUID(prof.Identity.OAuthAccount) == liveUUID}
 		if t, ok := refreshDeadline(prof); ok {
 			acc.RefreshBy = t.Format(time.RFC3339Nano)
 		}
@@ -334,6 +342,10 @@ func renderUsage(accounts map[string]usageAccount, burn string) {
 	now := time.Now()
 	for _, name := range names {
 		a := accounts[name]
+		if a.Inactive {
+			fmt.Printf("%s  %s (inactive)\n", name, a.Email)
+			continue
+		}
 		mark := ""
 		if a.Active {
 			mark = " (in use)"

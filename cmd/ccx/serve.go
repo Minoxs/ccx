@@ -829,7 +829,11 @@ func handleUsage(mgr *manager, upstream *url.URL, beta string, w http.ResponseWr
 	out := map[string]any{}
 	serving := mgr.servingName()
 	for _, prof := range profs {
-		entry := map[string]any{"email": prof.Email, "active": prof.Name == serving}
+		entry := map[string]any{"email": prof.Email, "active": prof.Name == serving, "inactive": prof.Inactive}
+		if prof.Inactive {
+			out[prof.Name] = entry
+			continue
+		}
 		if snap, ok := mgr.usageSnapshot(prof.Name); ok {
 			entry["observedAt"] = snap.ObservedAt
 			entry["model"] = snap.Model
