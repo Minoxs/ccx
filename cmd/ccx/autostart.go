@@ -181,6 +181,10 @@ func (m *manager) prime(upstream *url.URL, beta, name string) error {
 		m.markLimited(name, resetAfter(resp))
 		return nil
 	}
+	if orgDenied(resp) {
+		m.markInactive(name)
+		return nil
+	}
 	payload, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 	if resp.StatusCode >= 400 {
 		return fmt.Errorf("upstream %s: %s", resp.Status, strings.TrimSpace(string(payload)))

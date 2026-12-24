@@ -513,6 +513,14 @@ func (m *manager) forward(upstream *url.URL, beta string, w http.ResponseWriter,
 			return
 		}
 
+		if orgDenied(resp) {
+			m.markInactive(name)
+			if !last {
+				resp.Body.Close()
+				continue
+			}
+		}
+
 		m.clearLimited(name)
 		m.setServing(name)
 		streamResponse(w, resp)
@@ -525,7 +533,8 @@ func (m *manager) forward(upstream *url.URL, beta string, w http.ResponseWriter,
 // response that is not a 429, recording usage and cooldowns as it goes. The
 // bool is false when every candidate is still limited or unreachable.
 func (m *manager) tryForward(upstream *url.URL, beta string, r *http.Request, body []byte, model string, ctx1m bool) (*http.Response, bool) {
-	for _, name := range m.candidates() {
+	names := m.candidates()
+	for i, name := range names {
 		token, err := m.tokenFor(name)
 		if err != nil {
 			log.Printf("account %s: token: %v", name, err)
@@ -541,6 +550,13 @@ func (m *manager) tryForward(upstream *url.URL, beta string, r *http.Request, bo
 			m.markLimited(name, resetAfter(resp))
 			resp.Body.Close()
 			continue
+		}
+		if orgDenied(resp) {
+			m.markInactive(name)
+			if i < len(names)-1 {
+				resp.Body.Close()
+				continue
+			}
 		}
 		m.clearLimited(name)
 		m.setServing(name)
@@ -677,6 +693,8 @@ func buildUpstream(r *http.Request, body []byte, upstream *url.URL, token, beta 
 	out.ContentLength = int64(len(body))
 
 	out.Header.Del("X-Api-Key")
+	// Left to the transport, compression is undone before error bodies are read
+	out.Header.Del("Accept-Encoding")
 	out.Header.Set("Authorization", "Bearer "+token)
 	out.Header.Set("anthropic-beta", mergeBeta(out.Header.Get("anthropic-beta"), beta))
 	if out.Header.Get("x-app") == "" {
