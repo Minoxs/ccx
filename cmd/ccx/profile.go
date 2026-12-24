@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ type Profile struct {
 	Name     string   `json:"name"`
 	Email    string   `json:"email"`
 	SavedAt  string   `json:"savedAt"`
+	Inactive bool     `json:"inactive,omitempty"`
 	Identity Identity `json:"identity"`
 }
 
@@ -92,6 +94,19 @@ func (p paths) listProfiles() ([]Profile, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
+}
+
+// usableProfiles lists the profiles requests may be sent on
+func (p paths) usableProfiles() ([]Profile, error) {
+	profs, err := p.listProfiles()
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(profs, func(prof Profile) bool { return prof.Inactive }), nil
+}
+
+func hasProfile(profs []Profile, name string) bool {
+	return slices.ContainsFunc(profs, func(prof Profile) bool { return prof.Name == name })
 }
 
 func newProfile(name string, id Identity) Profile {

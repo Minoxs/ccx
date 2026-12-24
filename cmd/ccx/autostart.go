@@ -39,7 +39,7 @@ func (m *manager) runAutostart(upstream *url.URL, beta string) {
 }
 
 func (m *manager) autostartTick(upstream *url.URL, beta string) {
-	profs, err := m.p.listProfiles()
+	profs, err := m.p.usableProfiles()
 	if err != nil || len(profs) == 0 {
 		return
 	}
@@ -96,7 +96,7 @@ func (m *manager) windowReset(name string, now time.Time) (time.Time, bool) {
 // not already at its limit, so the proxy spends the budget nearest to expiring
 // before it is lost. It returns "" when no open window qualifies.
 func (m *manager) pickSoonest(now time.Time) string {
-	profs, err := m.p.listProfiles()
+	profs, err := m.p.usableProfiles()
 	if err != nil {
 		return ""
 	}
@@ -195,7 +195,7 @@ func (m *manager) nextPrime(name string, now time.Time) (time.Time, bool) {
 	if !m.autostart {
 		return time.Time{}, false
 	}
-	profs, err := m.p.listProfiles()
+	profs, err := m.p.usableProfiles()
 	if err != nil || len(profs) == 0 {
 		return time.Time{}, false
 	}
@@ -240,7 +240,7 @@ func indexOf(names []string, name string) int {
 func (m *manager) autostartOrder(profs []Profile, now time.Time) []string {
 	active := m.activeName()
 	names := make([]string, 0, len(profs))
-	if active != "" {
+	if hasProfile(profs, active) {
 		names = append(names, active)
 	}
 	rest := len(names)

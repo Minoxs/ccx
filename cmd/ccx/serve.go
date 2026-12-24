@@ -137,16 +137,20 @@ func (m *manager) candidates() []string {
 	if active == "" {
 		return nil
 	}
-	profs, err := m.p.listProfiles()
+	profs, err := m.p.usableProfiles()
 	if err != nil {
+		return []string{active}
+	}
+	// With no usable account the client still gets the upstream's own error
+	if len(profs) == 0 {
 		return []string{active}
 	}
 
 	ordered := make([]string, 0, len(profs)+1)
-	if burn := m.burning(now); burn != "" && slices.ContainsFunc(profs, func(p Profile) bool { return p.Name == burn }) {
+	if burn := m.burning(now); hasProfile(profs, burn) {
 		ordered = append(ordered, burn)
 	}
-	if !slices.Contains(ordered, active) {
+	if hasProfile(profs, active) && !slices.Contains(ordered, active) {
 		ordered = append(ordered, active)
 	}
 	for _, prof := range profs {
@@ -424,7 +428,7 @@ func cmdServe(p paths, args []string) error {
 	fmt.Printf("point Claude Code at it:\n  ANTHROPIC_BASE_URL=http://%s\n  ANTHROPIC_AUTH_TOKEN=ccx-proxy\n", addr)
 
 	if autostart {
-		if profs, err := mgr.p.listProfiles(); err == nil && len(profs) > 0 {
+		if profs, err := mgr.p.usableProfiles(); err == nil && len(profs) > 0 {
 			fmt.Printf("autostart: priming idle accounts, offset %s\n", shortDur(primeWindow/time.Duration(len(profs))))
 		}
 		go mgr.runAutostart(upstream, beta)
