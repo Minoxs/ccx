@@ -75,6 +75,7 @@ func loginRepair(p paths, prof Profile, email string) error {
 		return fmt.Errorf("signed in as %s, but %q is %s; profile unchanged", accountEmail(live.OAuthAccount), prof.Name, prof.Email)
 	}
 	prof.Identity.Credentials = live.Credentials
+	prof.Inactive = false
 	if err := p.saveProfile(prof); err != nil {
 		return err
 	}

@@ -110,8 +110,12 @@ func cmdBurn(p paths, args []string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := p.loadProfile(name); err != nil {
+	prof, err := p.loadProfile(name)
+	if err != nil {
 		return err
+	}
+	if prof.Inactive {
+		return fmt.Errorf("%s is inactive; run: ccx use %s", name, name)
 	}
 	b := pinState{Name: name}
 	b.Until, _ = weekReset(p.readSnapshots()[name], now)

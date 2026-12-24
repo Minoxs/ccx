@@ -162,6 +162,12 @@ func cmdUse(p paths, args []string) error {
 	if err != nil {
 		return err
 	}
+	if prof.Inactive {
+		prof.Inactive = false
+		if err := p.saveProfile(prof); err != nil {
+			return err
+		}
+	}
 	prof, err = withFreshToken(p, prof)
 	if err != nil {
 		return err
