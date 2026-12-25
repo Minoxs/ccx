@@ -425,7 +425,7 @@ func cmdServe(p paths, args []string) error {
 	addr := "127.0.0.1:" + port
 	fmt.Printf("ccx proxy on http://%s  -> %s\n", addr, upstream)
 	fmt.Printf("active account: %s\n", mgr.status())
-	fmt.Printf("point Claude Code at it:\n  ANTHROPIC_BASE_URL=http://%s\n  ANTHROPIC_AUTH_TOKEN=ccx-proxy\n", addr)
+	fmt.Printf("point Claude Code at it:\n  ANTHROPIC_BASE_URL=http://%s\n", addr)
 
 	if autostart {
 		if profs, err := mgr.p.usableProfiles(); err == nil && len(profs) > 0 {
