@@ -40,11 +40,11 @@ ccx env | iex             # point THIS shell's Claude Code at the proxy
 ccx use personal          # now flips the live session mid-conversation
 ```
 
-`ccx env` only sets `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` for the shell you run it in. The auth token is a dummy the proxy ignores; the real tokens never leave the proxy.
+`ccx env` only affects the shell you run it in. Claude Code stays signed in with the login on disk, so **you need one there**, and `ccx use` writes it for you. `/status` shows that login; `ccx usage` shows which account is actually serving.
 
 ## How it works
 
-With the proxy in front it is the only thing that talks to Anthropic. Claude Code sends it a request with a throwaway bearer, the proxy rewrites that to the chosen account's real OAuth token, re-adds the subscription OAuth capability Claude Code's gateway mode strips, and forwards it. Refresh tokens are single-use, so the proxy and a Claude Code session logged in on disk keep handing the account's latest token to each other: the proxy picks up a token Claude Code rotated before it refreshes, and writes the one it rotates back to `.credentials.json` when that account is the one logged in.
+With the proxy in front it is the only thing that talks to Anthropic. Claude Code sends it a request with the on-disk login's token, the proxy swaps that for the chosen account's token, makes sure the subscription OAuth capability is on it, and forwards it. Refresh tokens are single-use, so the proxy and a Claude Code session logged in on disk keep handing the account's latest token to each other: the proxy picks up a token Claude Code rotated before it refreshes, and writes the one it rotates back to `.credentials.json` when that account is the one logged in.
 
 The proxy selects the account whose open 5h window resets soonest, so budget about to expire gets spent before it is lost. `ccx use <name>` overrides that until the chosen account's 5h window resets, then the proxy goes back to picking the soonest. Pick an account with no open window and the hold lasts through the window its next request opens. Rotation on a rate limit is a per-request fallback: if the selected account is cooling down the proxy serves from another one without repointing the selection. When every account is limited it parks on whichever resets soonest and hands the 429 back rather than looping.
 
