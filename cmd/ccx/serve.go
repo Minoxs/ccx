@@ -224,19 +224,20 @@ func (m *manager) clearLimited(name string) {
 	m.mu.Unlock()
 }
 
-// soonestReset is the earliest instant any account leaves its cooldown, so a
-// fully-limited fleet reports the nearest reopening rather than whichever
+// soonestReset is the account that leaves its cooldown first and when it does,
+// so a fully-limited fleet reports the nearest reopening rather than whichever
 // account happened to answer last
-func (m *manager) soonestReset() (time.Time, bool) {
+func (m *manager) soonestReset() (string, time.Time, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	name := ""
 	var soonest time.Time
-	for _, until := range m.limitedUntil {
-		if soonest.IsZero() || until.Before(soonest) {
-			soonest = until
+	for account, until := range m.limitedUntil {
+		if name == "" || until.Before(soonest) {
+			name, soonest = account, until
 		}
 	}
-	return soonest, !soonest.IsZero()
+	return name, soonest, name != ""
 }
 
 // loadCreds returns the named profile and its parsed credentials. It reads disk
@@ -494,19 +495,17 @@ func (m *manager) forward(upstream *url.URL, beta string, w http.ResponseWriter,
 				resp.Body.Close()
 				continue
 			}
-			// Every account is limited. A streaming request gets the mid-stream
-			// limit shape (200 with the unified headers, then a rate-limit error
-			// event), which Claude Code surfaces with the reset and can auto-
-			// continue, unlike the flat upfront 429 it renders as a dead error.
 			m.setServing(name)
-			if requestStream(body) {
-				m.serveLimited(upstream, beta, w, r, body, model, ctx1m, resp)
-				resp.Body.Close()
-				return
-			}
-			if reset, ok := m.soonestReset(); ok {
-				rewriteLimitHeaders(resp, reset)
+			if soonest, reset, ok := m.soonestReset(); ok {
 				log.Printf("all accounts limited; soonest reset %s", reset.Format(time.RFC3339))
+				flusher, canFlush := w.(http.Flusher)
+				if canFlush && requestStream(body) && time.Until(reset) <= maxHold {
+					resp.Body.Close()
+					m.serveLimited(upstream, beta, w, flusher, r, body, model, ctx1m, soonest, reset)
+					return
+				}
+				m.describeLimit(resp.Header, soonest, reset)
+				setRetryAfter(resp, reset)
 			}
 			streamResponse(w, resp)
 			resp.Body.Close()
@@ -570,47 +569,21 @@ func (m *manager) tryForward(upstream *url.URL, beta string, r *http.Request, bo
 const limitPing = 10 * time.Second
 
 // maxHold bounds how long serveLimited keeps a request open waiting for a
-// window to reopen. A longer wait would trip the client's own request timeout,
-// so past it the proxy emits the rate-limit error and lets Claude Code schedule
-// its retry instead of holding a doomed connection.
+// window to reopen. Claude Code's stream watchdog aborts a longer wait, so past
+// it the client gets the 429 that starts its own wait for the reset.
 const maxHold = 5 * time.Minute
 
-// serveLimited answers a streaming request when every account is limited. It
-// commits to a 200 event-stream carrying the unified rate-limit headers, the
-// shape Claude Code reads as a mid-stream limit. When the soonest window is
-// within maxHold it holds the stream alive and forwards for real once it
-// reopens; otherwise it emits a rate-limit error event carrying the reset.
-func (m *manager) serveLimited(upstream *url.URL, beta string, w http.ResponseWriter, r *http.Request, body []byte, model string, ctx1m bool, limit *http.Response) {
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		if reset, ok := m.soonestReset(); ok {
-			rewriteLimitHeaders(limit, reset)
-		}
-		streamResponse(w, limit)
-		return
-	}
-
-	reset, ok := m.soonestReset()
-	if !ok {
-		reset = time.Now().Add(time.Hour)
-	}
-
+// serveLimited holds a streaming request open while every account is limited and
+// the soonest window is within maxHold, then forwards it for real. The held
+// stream is already committed to a 200, so a limit that outlasts the hold ends
+// it with a rate-limit error event.
+func (m *manager) serveLimited(upstream *url.URL, beta string, w http.ResponseWriter, flusher http.Flusher, r *http.Request, body []byte, model string, ctx1m bool, account string, reset time.Time) {
 	dst := w.Header()
-	for key, vals := range limit.Header {
-		if strings.HasPrefix(strings.ToLower(key), "anthropic-ratelimit-") {
-			dst[key] = append([]string(nil), vals...)
-		}
-	}
-	epoch := strconv.FormatInt(reset.Unix(), 10)
-	dst.Set("anthropic-ratelimit-unified-reset", epoch)
-	dst.Set("anthropic-ratelimit-unified-5h-reset", epoch)
-	dst.Set("anthropic-ratelimit-unified-status", "rejected")
+	m.describeLimit(dst, account, reset)
 	dst.Set("Content-Type", "text/event-stream")
 	dst.Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
-
-	log.Printf("all accounts limited; soonest reset %s", reset.Format(time.RFC3339))
 
 	ctx := r.Context()
 	deadline := time.Now().Add(maxHold)
@@ -627,7 +600,7 @@ func (m *manager) serveLimited(upstream *url.URL, beta string, w http.ResponseWr
 				resp.Body.Close()
 				return
 			}
-			if next, ok := m.soonestReset(); ok {
+			if _, next, ok := m.soonestReset(); ok {
 				reset = next
 			}
 		}
@@ -759,17 +732,33 @@ func setRetryAfter(resp *http.Response, reset time.Time) {
 	resp.Header.Set("Retry-After", strconv.Itoa(secs))
 }
 
-// rewriteLimitHeaders collapses a handed-back 429 onto one fleet-wide window.
-// Claude Code re-derives its rate-limit state from the unified headers per
-// response, so pointing the reset at the soonest account arms its auto-continue
-// timer for the moment the proxy regains capacity. Only the 5h and aggregate
-// reset move; the weekly window is left as the serving account reported it.
-func rewriteLimitHeaders(resp *http.Response, reset time.Time) {
+// describeLimit replaces the unified headers with those of the account that
+// reopens first. Claude Code picks which limit to report and how long to wait
+// from several of them, so they must all come from one account.
+func (m *manager) describeLimit(h http.Header, account string, reset time.Time) {
+	for key := range h {
+		if strings.HasPrefix(strings.ToLower(key), "anthropic-ratelimit-unified-") {
+			h.Del(key)
+		}
+	}
+	snap, _ := m.usageSnapshot(account)
+	for key, value := range snap.Headers {
+		if strings.HasPrefix(key, "anthropic-ratelimit-unified-") {
+			h.Set(key, value)
+		}
+	}
+
 	epoch := strconv.FormatInt(reset.Unix(), 10)
-	resp.Header.Set("anthropic-ratelimit-unified-reset", epoch)
-	resp.Header.Set("anthropic-ratelimit-unified-5h-reset", epoch)
-	resp.Header.Set("anthropic-ratelimit-unified-status", "rejected")
-	setRetryAfter(resp, reset)
+	h.Set("anthropic-ratelimit-unified-reset", epoch)
+	if h.Get("anthropic-ratelimit-unified-status") == "rejected" {
+		return
+	}
+	// A 429 that names no exhausted window still cools the account down, which
+	// the 5h window is the closest match for
+	h.Set("anthropic-ratelimit-unified-status", "rejected")
+	h.Set("anthropic-ratelimit-unified-representative-claim", "five_hour")
+	h.Set("anthropic-ratelimit-unified-5h-status", "rejected")
+	h.Set("anthropic-ratelimit-unified-5h-reset", epoch)
 }
 
 // resetAfter reads when a rate-limited account will accept requests again,
