@@ -57,6 +57,9 @@ func fetchLive(upstream *url.URL, beta, token string) (map[string]liveWindow, er
 	if err != nil {
 		return nil, err
 	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, fmt.Errorf("usage endpoint: %w", errUnauthorized)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("usage endpoint %d: %s", resp.StatusCode, strings.TrimSpace(string(data[:min(len(data), 200)])))
 	}

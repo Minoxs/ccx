@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -366,6 +367,14 @@ func (m *manager) liveUsage(upstream *url.URL, beta, account string) (map[string
 	if err != nil {
 		return nil, err
 	}
+	windows, err := fetchLive(upstream, beta, token)
+	if !errors.Is(err, errUnauthorized) {
+		return windows, err
+	}
+	token, renewErr := m.renewToken(account, token)
+	if renewErr != nil {
+		return nil, fmt.Errorf("%w: %w", err, renewErr)
+	}
 	return fetchLive(upstream, beta, token)
 }
 
@@ -503,7 +512,7 @@ func (m *manager) forward(upstream *url.URL, beta string, w http.ResponseWriter,
 			continue
 		}
 
-		resp, err := http.DefaultTransport.RoundTrip(buildUpstream(r, body, upstream, token, beta))
+		resp, err := m.roundTrip(name, token, r, body, upstream, beta)
 		if err != nil {
 			log.Printf("account %s: upstream: %v", name, err)
 			if last {
@@ -537,6 +546,11 @@ func (m *manager) forward(upstream *url.URL, beta string, w http.ResponseWriter,
 			return
 		}
 
+		if resp.StatusCode == http.StatusUnauthorized && !last {
+			resp.Body.Close()
+			continue
+		}
+
 		if orgDenied(resp) {
 			m.markInactive(name)
 			if !last {
@@ -564,7 +578,7 @@ func (m *manager) tryForward(upstream *url.URL, beta string, r *http.Request, bo
 			log.Printf("account %s: token: %v", name, err)
 			continue
 		}
-		resp, err := http.DefaultTransport.RoundTrip(buildUpstream(r, body, upstream, token, beta))
+		resp, err := m.roundTrip(name, token, r, body, upstream, beta)
 		if err != nil {
 			log.Printf("account %s: upstream: %v", name, err)
 			continue
@@ -572,6 +586,10 @@ func (m *manager) tryForward(upstream *url.URL, beta string, r *http.Request, bo
 		m.recordUsage(name, model, ctx1m, resp.Header)
 		if resp.StatusCode == http.StatusTooManyRequests {
 			m.markLimited(name, resetAfter(resp))
+			resp.Body.Close()
+			continue
+		}
+		if resp.StatusCode == http.StatusUnauthorized && i < len(names)-1 {
 			resp.Body.Close()
 			continue
 		}

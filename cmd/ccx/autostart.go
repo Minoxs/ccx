@@ -171,7 +171,7 @@ func (m *manager) prime(upstream *url.URL, beta, name string) error {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("anthropic-version", "2023-06-01")
 
-	resp, err := http.DefaultTransport.RoundTrip(buildUpstream(req, body, upstream, token, beta))
+	resp, err := m.roundTrip(name, token, req, body, upstream, beta)
 	if err != nil {
 		return err
 	}
