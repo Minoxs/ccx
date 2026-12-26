@@ -3,11 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -240,4 +243,38 @@ func (t *tokenMeter) observe(c tokenCounts) {
 	t.counts.Output = max(t.counts.Output, c.Output)
 	t.counts.CacheRead = max(t.counts.CacheRead, c.CacheRead)
 	t.counts.CacheWrite = max(t.counts.CacheWrite, c.CacheWrite)
+}
+
+const tokenDays = 30
+
+func cmdTokens(p paths) error {
+	history, err := p.readTokens()
+	if err != nil {
+		return err
+	}
+	if len(history) == 0 {
+		fmt.Println("no tokens counted yet")
+		return nil
+	}
+
+	const row = "%-16s %9s %9s %11s %11s %9s\n"
+	printCounts := func(name string, c tokenCounts) {
+		fmt.Printf(row, name, compactCount(c.Input), compactCount(c.Output), compactCount(c.CacheRead), compactCount(c.CacheWrite), compactCount(c.total()))
+	}
+	fmt.Printf(row, "", "input", "output", "cache read", "cache write", "total")
+	accounts := history.byAccount()
+	var sum tokenCounts
+	for _, name := range slices.Sorted(maps.Keys(accounts)) {
+		printCounts(name, accounts[name])
+		sum = sum.plus(accounts[name])
+	}
+	printCounts("total", sum)
+
+	now := time.Now()
+	first := now.AddDate(0, 0, 1-tokenDays).Format("Jan 2")
+	fmt.Printf("\ntokens per day\n")
+	for _, line := range columnChart(history.lastDays(now, tokenDays), 8, first, "today") {
+		fmt.Println(line)
+	}
+	return nil
 }

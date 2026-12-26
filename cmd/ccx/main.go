@@ -24,6 +24,7 @@ const usage = `ccx: switch Claude accounts inside a live session, via a local pr
   ccx burn [name|--off]    spend <name> first until its weekly window resets
   ccx serve [--port N]     run the proxy; add --autostart to stagger account windows
   ccx usage                live per-account usage, or the last observed when the query fails
+  ccx tokens               tokens used per account, and per day
   ccx env [bash]           print the env vars that point Claude Code at the proxy
   ccx ping [-v]            exit 0 if the proxy is up, non-zero otherwise
   ccx install              start the proxy at logon (Windows scheduled task)
@@ -71,6 +72,8 @@ func run(args []string) error {
 		return cmdEnv(args[1:])
 	case "usage":
 		return cmdUsage(p)
+	case "tokens":
+		return cmdTokens(p)
 	case "ping":
 		return cmdPing(args[1:])
 	case "install":
