@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -67,9 +68,9 @@ func (p paths) readSnapshots() map[string]usageSnapshot {
 func (p paths) logFile() string { return filepath.Join(p.claudeDir, "switcher", "proxy.log") }
 
 // setupLog points the standard logger at the switcher log file so a hidden
-// proxy leaves a trace even with no console attached. It tees to stderr for the
-// foreground run.
-func setupLog(p paths) error {
+// proxy leaves a trace even with no console attached. With tee set the lines
+// also go to stderr.
+func setupLog(p paths, tee bool) error {
 	if err := os.MkdirAll(filepath.Dir(p.logFile()), 0o700); err != nil {
 		return err
 	}
@@ -77,10 +78,21 @@ func setupLog(p paths) error {
 	if err != nil {
 		return err
 	}
-	log.SetOutput(io.MultiWriter(os.Stderr, f))
+	log.SetOutput(f)
+	if tee {
+		log.SetOutput(io.MultiWriter(os.Stderr, f))
+	}
 	log.SetFlags(log.LstdFlags)
 	log.SetPrefix("ccx ")
 	return nil
+}
+
+func stderrRedirected() bool {
+	info, err := os.Stderr.Stat()
+	if err != nil {
+		return false
+	}
+	return info.Mode()&os.ModeCharDevice == 0
 }
 
 func (p paths) readActive() string {
@@ -400,8 +412,11 @@ func cmdServe(p paths, args []string) error {
 	if hidden {
 		hideConsole()
 	}
-	if err := setupLog(p); err != nil {
+	live := !hidden && enableTerminal()
+	if err := setupLog(p, !live || stderrRedirected()); err != nil {
 		fmt.Fprintln(os.Stderr, "ccx: log: "+err.Error())
+		// The logger still writes to stderr, which would tear the dashboard
+		live = false
 	}
 
 	upstream, err := upstreamBase()
@@ -424,6 +439,23 @@ func cmdServe(p paths, args []string) error {
 	})
 
 	addr := "127.0.0.1:" + port
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	if autostart {
+		go mgr.runAutostart(upstream, beta)
+	}
+	if live {
+		served := make(chan error, 1)
+		go func() { served <- srv.Serve(ln) }()
+		return newDashboard(mgr, upstream, beta, addr).run(served)
+	}
+
 	fmt.Printf("ccx proxy on http://%s  -> %s\n", addr, upstream)
 	fmt.Printf("active account: %s\n", mgr.status())
 	fmt.Printf("point Claude Code at it:\n  ANTHROPIC_BASE_URL=http://%s\n", addr)
@@ -432,15 +464,8 @@ func cmdServe(p paths, args []string) error {
 		if profs, err := mgr.p.usableProfiles(); err == nil && len(profs) > 0 {
 			fmt.Printf("autostart: priming idle accounts, offset %s\n", shortDur(primeWindow/time.Duration(len(profs))))
 		}
-		go mgr.runAutostart(upstream, beta)
 	}
-
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           mux,
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-	return srv.ListenAndServe()
+	return srv.Serve(ln)
 }
 
 // forward proxies one request, rotating to the next saved account and replaying
