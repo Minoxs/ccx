@@ -91,7 +91,7 @@ Each account also shows when its refresh token dies. Refreshing doesn't push tha
 ccx usage
 ```
 
-In a terminal, `ccx serve` shows the same thing as live bars. An account serving requests moves as its responses come in, the idle ones catch up every five minutes. The log lines go to `proxy.log`, and to stderr too when you redirect it. Pipe stdout somewhere and you get plain log lines instead of the bars.
+In a terminal, `ccx serve` shows the same thing as live bars. An account serving requests moves as its responses come in, the idle ones catch up every ten minutes. The log lines go to `proxy.log`, and to stderr too when you redirect it. Pipe stdout somewhere and you get plain log lines instead of the bars.
 
 ```powershell
 ccx serve
