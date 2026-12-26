@@ -91,6 +91,13 @@ Each account also shows when its refresh token dies. Refreshing doesn't push tha
 ccx usage
 ```
 
+In a terminal, `ccx serve` shows the same thing as live bars. An account serving requests moves as its responses come in, the idle ones catch up every five minutes. The log lines go to `proxy.log`, and to stderr too when you redirect it. Pipe stdout somewhere and you get plain log lines instead of the bars.
+
+```powershell
+ccx serve
+ccx serve 2> serve.log
+```
+
 ## Inactive accounts
 
 When Anthropic refuses an account's subscription, say because it dropped to the free tier, the proxy marks it `(inactive)` in `ccx list` and `ccx usage` and stops sending it anything. The mark survives restarts. Once the account is paid for again, `ccx use` or `ccx login` brings it back.
