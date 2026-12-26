@@ -62,6 +62,7 @@ ccx rm <name>            delete a saved profile
 ccx burn [name|--off]    spend <name> first until its weekly window resets
 ccx serve [--port N]     run the proxy; --autostart to stagger account windows
 ccx usage                live per-account usage
+ccx tokens               tokens used per account, and per day
 ccx env [bash]           print the env vars pointing Claude Code at the proxy
 ccx ping [-v]            exit 0 if the proxy is up
 ccx install              start the proxy at logon (Windows Scheduled Task)
@@ -96,6 +97,14 @@ In a terminal, `ccx serve` shows the same thing as live bars. An account serving
 ```powershell
 ccx serve
 ccx serve 2> serve.log
+```
+
+## Tokens
+
+The proxy counts the tokens of every response it forwards, split by account. Most of the total is usually cache reads, since Claude Code resends the whole conversation on every turn, so look at the columns before panicking. The graph is the last 30 days. `ccx serve` shows the last 24 hours, by the hour. **Proxy only.**
+
+```powershell
+ccx tokens
 ```
 
 ## Inactive accounts
@@ -133,7 +142,7 @@ Everything has a working default. Set these only to change behaviour.
 | `CCX_AUTOSTART` | | `1` or `true` makes a bare `ccx serve` behave like `--autostart` |
 | `CCX_OAUTH_BETA` | `oauth-2025-04-20` | the OAuth capability re-added to each forwarded request |
 | `CCX_OAUTH_CLIENT_ID` | built-in | OAuth client id used to refresh account tokens |
-| `CLAUDE_CONFIG_DIR` | `~/.claude` | where profiles, the chosen account, usage snapshots, and the log live |
+| `CLAUDE_CONFIG_DIR` | `~/.claude` | where profiles, the chosen account, usage snapshots, token counts, and the log live |
 
 ## AI disclosure
 
