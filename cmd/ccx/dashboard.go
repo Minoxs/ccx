@@ -18,7 +18,7 @@ import (
 // livePoll is how often each account's usage is queried. The endpoint rate
 // limits frequent callers, and forwarded responses already keep the 5h and 7d
 // windows of a busy account current
-const livePoll = 5 * time.Minute
+const livePoll = 10 * time.Minute
 
 const barWidth = 30
 
