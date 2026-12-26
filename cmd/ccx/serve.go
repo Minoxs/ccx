@@ -42,6 +42,7 @@ type manager struct {
 	p paths
 
 	autostart bool
+	tokens    *tokenLedger
 
 	mu           sync.Mutex
 	active       string
@@ -111,9 +112,10 @@ func (p paths) writeActive(name string) error {
 	return os.WriteFile(p.activeFile(), []byte(name+"\n"), 0o600)
 }
 
-func newManager(p paths) *manager {
+func newManager(p paths, tokens *tokenLedger) *manager {
 	m := &manager{
 		p:            p,
+		tokens:       tokens,
 		active:       p.readActive(),
 		usage:        map[string]usageSnapshot{},
 		limitedUntil: map[string]time.Time{},
@@ -434,7 +436,11 @@ func cmdServe(p paths, args []string) error {
 	}
 	beta := oauthBeta()
 
-	mgr := newManager(p)
+	tokens, err := newTokenLedger(p)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", p.tokensFile(), err)
+	}
+	mgr := newManager(p, tokens)
 	mgr.autostart = autostart
 	mgr.reconcileLive()
 	mgr.followSoonest(time.Now())

@@ -164,7 +164,7 @@ func (m *manager) prime(upstream *url.URL, beta, name string) error {
 		return err
 	}
 	body := []byte(primeBody)
-	req, err := http.NewRequest(http.MethodPost, upstream.String()+"/v1/messages", bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, upstream.String()+messagesPath, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -185,7 +185,7 @@ func (m *manager) prime(upstream *url.URL, beta, name string) error {
 		m.markInactive(name)
 		return nil
 	}
-	payload, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	payload, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode >= 400 {
 		return fmt.Errorf("upstream %s: %s", resp.Status, strings.TrimSpace(string(payload)))
 	}

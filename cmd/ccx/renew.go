@@ -17,7 +17,7 @@ func (m *manager) roundTrip(name, token string, r *http.Request, body []byte, up
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusUnauthorized {
-		return resp, nil
+		return m.meterTokens(name, r.URL.Path, resp), nil
 	}
 	renewed, err := m.renewToken(name, token)
 	if err != nil {
@@ -25,7 +25,11 @@ func (m *manager) roundTrip(name, token string, r *http.Request, body []byte, up
 		return resp, nil
 	}
 	resp.Body.Close()
-	return http.DefaultTransport.RoundTrip(buildUpstream(r, body, upstream, renewed, beta))
+	resp, err = http.DefaultTransport.RoundTrip(buildUpstream(r, body, upstream, renewed, beta))
+	if err != nil {
+		return nil, err
+	}
+	return m.meterTokens(name, r.URL.Path, resp), nil
 }
 
 // renewToken replaces an access token the upstream rejected. Requests rejected
