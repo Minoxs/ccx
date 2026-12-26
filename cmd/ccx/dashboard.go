@@ -22,6 +22,8 @@ const livePoll = 10 * time.Minute
 
 const barWidth = 30
 
+const tokenHours = 24
+
 const (
 	// Autowrap is off so a line wider than the terminal is cut instead of
 	// pushing the rows below it down
@@ -136,6 +138,8 @@ func (d *dashboard) draw(now time.Time) {
 		lines = append(lines, "")
 		lines = append(lines, d.accountLines(prof, serving, burning, now)...)
 	}
+	lines = append(lines, "")
+	lines = append(lines, d.tokenLines(now)...)
 
 	// Rows are addressed absolutely because a newline on the last row would
 	// scroll the top of the screen away
@@ -145,6 +149,17 @@ func (d *dashboard) draw(now time.Time) {
 	}
 	fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[J", len(lines)+1)
 	fmt.Print(frame.String())
+}
+
+func (d *dashboard) tokenLines(now time.Time) []string {
+	hours, total := d.mgr.tokens.recent(now, tokenHours)
+	var day int64
+	for _, n := range hours {
+		day += n
+	}
+	title := fmt.Sprintf("  %stokens%s  %dh %s  all time %s", styleBold, styleReset, tokenHours, compactCount(day), compactCount(total))
+	first := now.Add(-(tokenHours - 1) * time.Hour).Format("15:00")
+	return append([]string{title}, columnChart(hours, 4, first, "now")...)
 }
 
 func (d *dashboard) accountLines(prof Profile, serving, burning string, now time.Time) []string {
