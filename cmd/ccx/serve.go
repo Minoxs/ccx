@@ -452,6 +452,9 @@ func cmdServe(p paths, args []string) error {
 	mux.HandleFunc("/ccx/", func(w http.ResponseWriter, r *http.Request) {
 		handleControl(mgr, upstream, beta, w, r)
 	})
+	mux.HandleFunc("GET "+usagePath, func(w http.ResponseWriter, r *http.Request) {
+		mgr.serveUsage(upstream, beta, w)
+	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		mgr.forward(upstream, beta, w, r)
 	})
@@ -905,6 +908,30 @@ func handleUsage(mgr *manager, upstream *url.URL, beta string, w http.ResponseWr
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)
+}
+
+// serveUsage answers Anthropic's own usage path for the account the next
+// request would go to
+func (m *manager) serveUsage(upstream *url.URL, beta string, w http.ResponseWriter) {
+	names := m.candidates()
+	if len(names) == 0 {
+		http.Error(w, "ccx: no active account; run: ccx use <name>", http.StatusBadGateway)
+		return
+	}
+	poll := m.cachedUsage(upstream, beta, names[0])
+	if len(poll.body) > 0 {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(poll.body)
+		return
+	}
+	var limited *usageLimited
+	if errors.As(poll.err, &limited) {
+		secs := max(int(time.Until(limited.until).Seconds()), 1)
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		http.Error(w, "ccx: "+poll.err.Error(), http.StatusTooManyRequests)
+		return
+	}
+	http.Error(w, "ccx: "+poll.err.Error(), http.StatusBadGateway)
 }
 
 // requestModel pulls the model an inbound request names, so ccx usage can show
