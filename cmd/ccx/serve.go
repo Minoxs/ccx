@@ -919,19 +919,20 @@ func (m *manager) serveUsage(upstream *url.URL, beta string, w http.ResponseWrit
 		return
 	}
 	poll := m.cachedUsage(upstream, beta, names[0])
-	if len(poll.body) > 0 {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(poll.body)
+	var limited *usageLimited
+	rateLimited := errors.As(poll.err, &limited)
+	if poll.err != nil && !rateLimited {
+		http.Error(w, "ccx: "+poll.err.Error(), http.StatusBadGateway)
 		return
 	}
-	var limited *usageLimited
-	if errors.As(poll.err, &limited) {
+	if len(poll.body) == 0 {
 		secs := max(int(time.Until(limited.until).Seconds()), 1)
 		w.Header().Set("Retry-After", strconv.Itoa(secs))
 		http.Error(w, "ccx: "+poll.err.Error(), http.StatusTooManyRequests)
 		return
 	}
-	http.Error(w, "ccx: "+poll.err.Error(), http.StatusBadGateway)
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(poll.body)
 }
 
 // requestModel pulls the model an inbound request names, so ccx usage can show
