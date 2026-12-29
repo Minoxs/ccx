@@ -20,10 +20,6 @@ const usagePath = "/api/oauth/usage"
 // 7d windows of a busy account current
 const livePoll = 10 * time.Minute
 
-// liveRetry is shorter than livePoll so an account repaired by ccx login shows
-// up without a restart
-const liveRetry = time.Minute
-
 var liveClient = &http.Client{Timeout: 10 * time.Second}
 
 // liveWindow is one rate-limit window as the OAuth usage endpoint reports it.
@@ -43,9 +39,31 @@ type liveReading struct {
 type livePolled struct {
 	liveReading
 	uuid    string
+	token   string
 	fetched time.Time
 	retryAt time.Time
 	err     error
+}
+
+// current reports whether the outcome still stands. New credentials retire a
+// failure early, so an account repaired by ccx login shows up right away
+func (l livePolled) current(prof Profile) bool {
+	if !time.Now().Before(l.retryAt) {
+		return false
+	}
+	if l.err == nil {
+		return true
+	}
+	var limited *usageLimited
+	if errors.As(l.err, &limited) {
+		return true
+	}
+	return l.token == accessToken(prof)
+}
+
+func accessToken(prof Profile) string {
+	creds, _ := parseCreds(prof.Identity.Credentials)
+	return creds.AccessToken
 }
 
 // usageLimited is a 429 from the usage endpoint itself, which says nothing
@@ -174,7 +192,7 @@ func (m *manager) cachedUsage(upstream *url.URL, beta, account string) livePolle
 		return livePolled{err: err}
 	}
 	poll := m.polled(prof)
-	if time.Now().Before(poll.retryAt) {
+	if poll.current(prof) {
 		return poll
 	}
 
@@ -186,27 +204,30 @@ func (m *manager) cachedUsage(upstream *url.URL, beta, account string) livePolle
 		return livePolled{err: err}
 	}
 	poll = m.polled(prof)
-	if time.Now().Before(poll.retryAt) {
+	if poll.current(prof) {
 		return poll
 	}
 
 	reading, err := m.liveUsage(upstream, beta, account)
 	now := time.Now()
 	poll.err = err
-	var limited *usageLimited
-	switch {
-	case err == nil:
+	poll.retryAt = now.Add(livePoll)
+	if err == nil {
 		poll.liveReading = reading
 		poll.fetched = now
-		poll.retryAt = now.Add(livePoll)
-	case errors.As(err, &limited):
-		poll.retryAt = limited.until
-	default:
-		poll.retryAt = now.Add(liveRetry)
 	}
+	var limited *usageLimited
+	if errors.As(err, &limited) {
+		poll.retryAt = limited.until
+	}
+	// The query itself may have rotated the token
+	if after, err := m.p.loadProfile(account); err == nil {
+		prof = after
+	}
+	poll.token = accessToken(prof)
 
 	m.mu.Lock()
-	m.polls[prof.Name] = poll
+	m.polls[account] = poll
 	m.mu.Unlock()
 	return poll
 }
