@@ -42,6 +42,7 @@ type liveReading struct {
 // keeps its last good value when a query fails
 type livePolled struct {
 	liveReading
+	uuid    string
 	fetched time.Time
 	retryAt time.Time
 	err     error
@@ -152,16 +153,27 @@ func liveFromProfile(p paths, name string, upstream *url.URL, beta string) (map[
 	return reading.windows, err
 }
 
-func (m *manager) polled(account string) livePolled {
+// polled is the profile's latest usage query. A profile name can be reused for
+// another account, whose usage starts blank
+func (m *manager) polled(prof Profile) livePolled {
+	uuid := accountUUID(prof.Identity.OAuthAccount)
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.polls[account]
+	poll := m.polls[prof.Name]
+	if poll.uuid != uuid {
+		return livePolled{uuid: uuid}
+	}
+	return poll
 }
 
 // cachedUsage returns the account's latest usage reading, querying upstream
 // only once the previous outcome has aged out
 func (m *manager) cachedUsage(upstream *url.URL, beta, account string) livePolled {
-	poll := m.polled(account)
+	prof, err := m.p.loadProfile(account)
+	if err != nil {
+		return livePolled{err: err}
+	}
+	poll := m.polled(prof)
 	if time.Now().Before(poll.retryAt) {
 		return poll
 	}
@@ -169,7 +181,11 @@ func (m *manager) cachedUsage(upstream *url.URL, beta, account string) livePolle
 	// Concurrent callers wait here and share the first one's answer
 	m.liveMu.Lock()
 	defer m.liveMu.Unlock()
-	poll = m.polled(account)
+	prof, err = m.p.loadProfile(account)
+	if err != nil {
+		return livePolled{err: err}
+	}
+	poll = m.polled(prof)
 	if time.Now().Before(poll.retryAt) {
 		return poll
 	}
@@ -190,7 +206,7 @@ func (m *manager) cachedUsage(upstream *url.URL, beta, account string) livePolle
 	}
 
 	m.mu.Lock()
-	m.polls[account] = poll
+	m.polls[prof.Name] = poll
 	m.mu.Unlock()
 	return poll
 }

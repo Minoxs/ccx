@@ -130,7 +130,7 @@ func (d *dashboard) accountLines(prof Profile, serving, burning string, now time
 		return []string{styleDim + "  " + prof.Name + "  " + prof.Email + "  inactive" + styleReset}
 	}
 	snap, _ := d.mgr.usageSnapshot(prof.Name)
-	poll := d.mgr.polled(prof.Name)
+	poll := d.mgr.polled(prof)
 
 	title := "  "
 	if prof.Name == serving {
