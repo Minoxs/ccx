@@ -51,8 +51,10 @@ type manager struct {
 	usage        map[string]usageSnapshot
 	limitedUntil map[string]time.Time
 	primeAttempt map[string]time.Time
+	polls        map[string]livePolled
 
 	refreshMu sync.Mutex
+	liveMu    sync.Mutex
 }
 
 func (p paths) activeFile() string { return filepath.Join(p.claudeDir, "switcher", "active") }
@@ -120,6 +122,7 @@ func newManager(p paths, tokens *tokenLedger) *manager {
 		usage:        map[string]usageSnapshot{},
 		limitedUntil: map[string]time.Time{},
 		primeAttempt: map[string]time.Time{},
+		polls:        map[string]livePolled{},
 	}
 	m.loadUsage()
 	return m
@@ -364,18 +367,18 @@ func (m *manager) saveUsage() {
 	_ = os.WriteFile(m.p.usageFile(), data, 0o600)
 }
 
-func (m *manager) liveUsage(upstream *url.URL, beta, account string) (map[string]liveWindow, error) {
+func (m *manager) liveUsage(upstream *url.URL, beta, account string) (liveReading, error) {
 	token, err := m.tokenFor(account)
 	if err != nil {
-		return nil, err
+		return liveReading{}, err
 	}
-	windows, err := fetchLive(upstream, beta, token)
+	reading, err := fetchLive(upstream, beta, token)
 	if !errors.Is(err, errUnauthorized) {
-		return windows, err
+		return reading, err
 	}
 	token, renewErr := m.renewToken(account, token)
 	if renewErr != nil {
-		return nil, fmt.Errorf("%w: %w", err, renewErr)
+		return liveReading{}, fmt.Errorf("%w: %w", err, renewErr)
 	}
 	return fetchLive(upstream, beta, token)
 }
@@ -810,18 +813,24 @@ func (m *manager) describeLimit(h http.Header, account string, reset time.Time) 
 	h.Set("anthropic-ratelimit-unified-5h-reset", epoch)
 }
 
+func parseRetryAfter(h http.Header, now time.Time) (time.Time, bool) {
+	ra := strings.TrimSpace(h.Get("Retry-After"))
+	if secs, err := strconv.Atoi(ra); err == nil {
+		return now.Add(time.Duration(secs) * time.Second), true
+	}
+	if t, err := http.ParseTime(ra); err == nil {
+		return t, true
+	}
+	return time.Time{}, false
+}
+
 // resetAfter reads when a rate-limited account will accept requests again,
 // preferring Retry-After and falling back to the unified reset headers. It
 // defaults to an hour when the response says nothing.
 func resetAfter(resp *http.Response) time.Time {
 	now := time.Now()
-	if ra := strings.TrimSpace(resp.Header.Get("Retry-After")); ra != "" {
-		if secs, err := strconv.Atoi(ra); err == nil {
-			return now.Add(time.Duration(secs) * time.Second)
-		}
-		if t, err := http.ParseTime(ra); err == nil {
-			return t
-		}
+	if t, ok := parseRetryAfter(resp.Header, now); ok {
+		return t
 	}
 	for _, key := range []string{
 		"anthropic-ratelimit-unified-reset",
@@ -872,7 +881,8 @@ func handleUsage(mgr *manager, upstream *url.URL, beta string, w http.ResponseWr
 			out[prof.Name] = entry
 			continue
 		}
-		if snap, ok := mgr.usageSnapshot(prof.Name); ok {
+		snap, ok := mgr.usageSnapshot(prof.Name)
+		if ok {
 			entry["observedAt"] = snap.ObservedAt
 			entry["model"] = snap.Model
 			entry["context1m"] = snap.Context1M
@@ -884,11 +894,12 @@ func handleUsage(mgr *manager, upstream *url.URL, beta string, w http.ResponseWr
 		if t, ok := refreshDeadline(prof); ok {
 			entry["refreshBy"] = t
 		}
-		live, err := mgr.liveUsage(upstream, beta, prof.Name)
-		if err != nil {
-			entry["liveError"] = err.Error()
-		} else {
-			entry["live"] = live
+		poll := mgr.cachedUsage(upstream, beta, prof.Name)
+		if poll.err != nil {
+			entry["liveError"] = poll.err.Error()
+		}
+		if len(poll.windows) > 0 {
+			entry["live"] = currentWindows(poll, snap, now)
 		}
 		out[prof.Name] = entry
 	}

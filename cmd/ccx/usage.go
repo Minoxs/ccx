@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,12 +15,46 @@ import (
 
 const usagePath = "/api/oauth/usage"
 
+// livePoll is how long an account's usage is served from cache. The endpoint
+// rate limits frequent callers, and forwarded responses already keep the 5h and
+// 7d windows of a busy account current
+const livePoll = 10 * time.Minute
+
+// liveRetry is shorter than livePoll so an account repaired by ccx login shows
+// up without a restart
+const liveRetry = time.Minute
+
 var liveClient = &http.Client{Timeout: 10 * time.Second}
 
 // liveWindow is one rate-limit window as the OAuth usage endpoint reports it.
 type liveWindow struct {
 	Utilization float64    `json:"utilization"`
 	ResetsAt    *time.Time `json:"resets_at"`
+}
+
+// liveReading is one answer of the usage endpoint, verbatim and parsed
+type liveReading struct {
+	body    []byte
+	windows map[string]liveWindow
+}
+
+// livePolled is the outcome of an account's latest usage query. The reading
+// keeps its last good value when a query fails
+type livePolled struct {
+	liveReading
+	fetched time.Time
+	retryAt time.Time
+	err     error
+}
+
+// usageLimited is a 429 from the usage endpoint itself, which says nothing
+// about the account's budget
+type usageLimited struct {
+	until time.Time
+}
+
+func (e *usageLimited) Error() string {
+	return "usage endpoint 429: rate limited until " + e.until.Local().Format("15:04 MST")
 }
 
 func upstreamBase() (*url.URL, error) {
@@ -39,10 +74,10 @@ func oauthBeta() string {
 // fetchLive reads an account's current utilization without sending a message,
 // so it never opens a window. Any top-level field shaped like a window is kept
 // because Anthropic adds and renames them.
-func fetchLive(upstream *url.URL, beta, token string) (map[string]liveWindow, error) {
+func fetchLive(upstream *url.URL, beta, token string) (liveReading, error) {
 	req, err := http.NewRequest(http.MethodGet, upstream.JoinPath(usagePath).String(), nil)
 	if err != nil {
-		return nil, err
+		return liveReading{}, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("anthropic-beta", beta)
@@ -50,23 +85,31 @@ func fetchLive(upstream *url.URL, beta, token string) (map[string]liveWindow, er
 
 	resp, err := liveClient.Do(req)
 	if err != nil {
-		return nil, err
+		return liveReading{}, err
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return nil, err
+		return liveReading{}, err
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		now := time.Now()
+		until := now.Add(livePoll)
+		if t, ok := parseRetryAfter(resp.Header, now); ok && t.After(until) {
+			until = t
+		}
+		return liveReading{}, &usageLimited{until: until}
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
-		return nil, fmt.Errorf("usage endpoint: %w", errUnauthorized)
+		return liveReading{}, fmt.Errorf("usage endpoint: %w", errUnauthorized)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("usage endpoint %d: %s", resp.StatusCode, strings.TrimSpace(string(data[:min(len(data), 200)])))
+		return liveReading{}, fmt.Errorf("usage endpoint %d: %s", resp.StatusCode, strings.TrimSpace(string(data[:min(len(data), 200)])))
 	}
 
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
-		return nil, fmt.Errorf("decode usage: %w", err)
+		return liveReading{}, fmt.Errorf("decode usage: %w", err)
 	}
 	out := map[string]liveWindow{}
 	for key, raw := range fields {
@@ -83,9 +126,9 @@ func fetchLive(upstream *url.URL, beta, token string) (map[string]liveWindow, er
 		out[key] = liveWindow{Utilization: *w.Utilization, ResetsAt: w.ResetsAt}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("usage endpoint returned no windows")
+		return liveReading{}, fmt.Errorf("usage endpoint returned no windows")
 	}
-	return out, nil
+	return liveReading{body: data, windows: out}, nil
 }
 
 // liveFromProfile queries an account without the proxy, refreshing its token
@@ -105,7 +148,51 @@ func liveFromProfile(p paths, name string, upstream *url.URL, beta string) (map[
 			return nil, fmt.Errorf("refresh: %w", err)
 		}
 	}
-	return fetchLive(upstream, beta, creds.AccessToken)
+	reading, err := fetchLive(upstream, beta, creds.AccessToken)
+	return reading.windows, err
+}
+
+func (m *manager) polled(account string) livePolled {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.polls[account]
+}
+
+// cachedUsage returns the account's latest usage reading, querying upstream
+// only once the previous outcome has aged out
+func (m *manager) cachedUsage(upstream *url.URL, beta, account string) livePolled {
+	poll := m.polled(account)
+	if time.Now().Before(poll.retryAt) {
+		return poll
+	}
+
+	// Concurrent callers wait here and share the first one's answer
+	m.liveMu.Lock()
+	defer m.liveMu.Unlock()
+	poll = m.polled(account)
+	if time.Now().Before(poll.retryAt) {
+		return poll
+	}
+
+	reading, err := m.liveUsage(upstream, beta, account)
+	now := time.Now()
+	poll.err = err
+	var limited *usageLimited
+	switch {
+	case err == nil:
+		poll.liveReading = reading
+		poll.fetched = now
+		poll.retryAt = now.Add(livePoll)
+	case errors.As(err, &limited):
+		poll.retryAt = limited.until
+	default:
+		poll.retryAt = now.Add(liveRetry)
+	}
+
+	m.mu.Lock()
+	m.polls[account] = poll
+	m.mu.Unlock()
+	return poll
 }
 
 // loginWarning is how close a refresh token deadline gets before ccx usage

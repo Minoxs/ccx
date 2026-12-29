@@ -10,15 +10,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 )
-
-// livePoll is how often each account's usage is queried. The endpoint rate
-// limits frequent callers, and forwarded responses already keep the 5h and 7d
-// windows of a busy account current
-const livePoll = 10 * time.Minute
 
 const barWidth = 30
 
@@ -39,27 +33,15 @@ const (
 	styleCyan   = "\x1b[36m"
 )
 
-// livePolled is the outcome of an account's latest usage query. Windows keep
-// their last good values when a query fails
-type livePolled struct {
-	tried   time.Time
-	fetched time.Time
-	windows map[string]liveWindow
-	err     error
-}
-
 type dashboard struct {
 	mgr      *manager
 	upstream *url.URL
 	beta     string
 	addr     string
-
-	mu    sync.Mutex
-	polls map[string]livePolled
 }
 
 func newDashboard(mgr *manager, upstream *url.URL, beta, addr string) *dashboard {
-	return &dashboard{mgr: mgr, upstream: upstream, beta: beta, addr: addr, polls: map[string]livePolled{}}
+	return &dashboard{mgr: mgr, upstream: upstream, beta: beta, addr: addr}
 }
 
 // run draws until the server stops or the user interrupts it, then gives the
@@ -98,27 +80,8 @@ func (d *dashboard) pollDue() {
 		return
 	}
 	for _, prof := range profs {
-		poll := d.polled(prof.Name)
-		if time.Since(poll.tried) < livePoll {
-			continue
-		}
-		windows, err := d.mgr.liveUsage(d.upstream, d.beta, prof.Name)
-		poll.tried = time.Now()
-		poll.err = err
-		if err == nil {
-			poll.fetched = poll.tried
-			poll.windows = windows
-		}
-		d.mu.Lock()
-		d.polls[prof.Name] = poll
-		d.mu.Unlock()
+		d.mgr.cachedUsage(d.upstream, d.beta, prof.Name)
 	}
-}
-
-func (d *dashboard) polled(name string) livePolled {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.polls[name]
 }
 
 func (d *dashboard) draw(now time.Time) {
@@ -167,7 +130,7 @@ func (d *dashboard) accountLines(prof Profile, serving, burning string, now time
 		return []string{styleDim + "  " + prof.Name + "  " + prof.Email + "  inactive" + styleReset}
 	}
 	snap, _ := d.mgr.usageSnapshot(prof.Name)
-	poll := d.polled(prof.Name)
+	poll := d.mgr.polled(prof.Name)
 
 	title := "  "
 	if prof.Name == serving {
@@ -193,7 +156,7 @@ func (d *dashboard) accountLines(prof Profile, serving, burning string, now time
 	for _, key := range slices.Sorted(maps.Keys(windows)) {
 		lines = append(lines, windowLine(windowLabel.Replace(key), windows[key], now))
 	}
-	if len(windows) == 0 && poll.tried.IsZero() {
+	if len(windows) == 0 && poll.retryAt.IsZero() {
 		lines = append(lines, styleDim+"  loading"+styleReset)
 	}
 	if poll.err != nil {

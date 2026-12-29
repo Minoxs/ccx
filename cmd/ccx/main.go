@@ -366,6 +366,9 @@ func renderUsage(accounts map[string]usageAccount, burn string) {
 		}
 		if len(a.Live) > 0 {
 			renderLive(a.Live, now)
+			if a.LiveError != "" {
+				fmt.Printf("    %-24s %s\n", "STALE", "live query failed: "+a.LiveError)
+			}
 		} else {
 			reason := a.LiveError
 			if reason == "" {
