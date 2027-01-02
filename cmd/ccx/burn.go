@@ -68,8 +68,7 @@ func weekReset(snap usageSnapshot, now time.Time) (time.Time, bool) {
 	return reset, true
 }
 
-// liveBurns lists the burns whose week has not reset, in the order to spend
-// them
+// liveBurns lists the burns whose week has not reset
 func (p paths) liveBurns(now time.Time) []pinState {
 	data, err := os.ReadFile(p.burnFile())
 	if err != nil {
@@ -82,7 +81,7 @@ func (p paths) liveBurns(now time.Time) []pinState {
 	return slices.DeleteFunc(burns, func(b pinState) bool { return !b.live(now) })
 }
 
-// burning names the accounts to spend first, in order
+// burning names the accounts to spend ahead of the others
 func (p paths) burning(now time.Time) []string {
 	var names []string
 	for _, b := range p.liveBurns(now) {

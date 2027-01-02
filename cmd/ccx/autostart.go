@@ -45,7 +45,7 @@ func (m *manager) autostartTick(upstream *url.URL, beta string) {
 	}
 	now := time.Now()
 	m.followSoonest(now)
-	order := m.autostartOrder(profs, now)
+	order := m.resetOrder(profs, now)
 	offset := primeWindow / time.Duration(len(order))
 
 	ref := m.referenceStart(order[0], now)
@@ -203,7 +203,7 @@ func (m *manager) nextPrime(name string, now time.Time) (time.Time, bool) {
 	if err != nil || len(profs) == 0 {
 		return time.Time{}, false
 	}
-	order := m.autostartOrder(profs, now)
+	order := m.resetOrder(profs, now)
 	idx := indexOf(order, name)
 	if idx < 0 {
 		return time.Time{}, false
@@ -237,11 +237,11 @@ func indexOf(names []string, name string) int {
 	return -1
 }
 
-// autostartOrder puts the active account first, then open windows by reset,
-// then closed ones by name. The active account moves to whichever resets
-// soonest, so slots must follow reset order: name order would hand an account
-// that just closed a slot already past and leave it idle for most of a window
-func (m *manager) autostartOrder(profs []Profile, now time.Time) []string {
+// resetOrder puts the active account first, then open windows by reset, then
+// closed ones by name. The active account moves to whichever resets soonest, so
+// autostart slots must follow reset order: name order would hand an account that
+// just closed a slot already past and leave it idle for most of a window
+func (m *manager) resetOrder(profs []Profile, now time.Time) []string {
 	active := m.activeName()
 	names := make([]string, 0, len(profs))
 	if hasProfile(profs, active) {

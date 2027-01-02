@@ -144,10 +144,10 @@ func (m *manager) switchTo(name string) error {
 }
 
 // candidates lists the accounts to try for a request: the burn accounts first,
-// then the active one, then the rest by name, dropping any still inside a
-// rate-limit cooldown. When every account is cooling down it returns the single
-// one that resets soonest, so a fully-limited fleet stops rotating and parks
-// there.
+// soonest 5h reset leading, then the active one, then the rest by name, dropping
+// any still inside a rate-limit cooldown. When every account is cooling down it
+// returns the single one that resets soonest, so a fully-limited fleet stops
+// rotating and parks there.
 func (m *manager) candidates() []string {
 	now := time.Now()
 	m.followSoonest(now)
@@ -166,12 +166,9 @@ func (m *manager) candidates() []string {
 		return []string{active}
 	}
 
-	ordered := make([]string, 0, len(profs)+1)
-	for _, burn := range m.p.burning(now) {
-		if hasProfile(profs, burn) {
-			ordered = append(ordered, burn)
-		}
-	}
+	burning := m.p.burning(now)
+	pool := slices.DeleteFunc(slices.Clone(profs), func(prof Profile) bool { return !slices.Contains(burning, prof.Name) })
+	ordered := m.resetOrder(pool, now)
 	if hasProfile(profs, active) && !slices.Contains(ordered, active) {
 		ordered = append(ordered, active)
 	}

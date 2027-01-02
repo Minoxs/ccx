@@ -24,7 +24,7 @@ const usage = `ccx: switch Claude accounts inside a live session, via a local pr
   ccx rm <name>            delete a saved profile
   ccx disable <name>...    take accounts out of the proxy's rotation
   ccx enable <name>...     put accounts back in rotation
-  ccx burn [name...|--off] spend these first, in order, until their weekly resets
+  ccx burn [name...|--off] spend these accounts first until their weekly resets
   ccx serve [--port N]     run the proxy; add --autostart to stagger account windows
   ccx usage                live per-account usage, or the last observed when the query fails
   ccx tokens               tokens used per account, and per day
