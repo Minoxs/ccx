@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -179,6 +180,9 @@ func (m *manager) candidates() []string {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// soonestReset reads every cooldown, so one left by an account out of
+	// rotation would set the wait for the whole fleet
+	maps.DeleteFunc(m.limitedUntil, func(name string, _ time.Time) bool { return !hasProfile(profs, name) })
 	eligible := make([]string, 0, len(ordered))
 	soonest := ""
 	var soonestAt time.Time
