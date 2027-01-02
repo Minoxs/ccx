@@ -59,6 +59,8 @@ ccx list                 saved accounts, * on the chosen one
 ccx current              the account logged in on disk right now
 ccx use <name>           hold <name> until its 5h reset; a running proxy flips live
 ccx rm <name>            delete a saved profile
+ccx disable <name>...    take accounts out of the proxy's rotation
+ccx enable <name>...     put accounts back in rotation
 ccx burn [name|--off]    spend <name> first until its weekly window resets
 ccx serve [--port N]     run the proxy; --autostart to stagger account windows
 ccx usage                live per-account usage
@@ -111,10 +113,15 @@ ccx tokens
 
 ## Inactive accounts
 
-When Anthropic refuses an account's subscription, say because it dropped to the free tier, the proxy marks it `(inactive)` in `ccx list` and `ccx usage` and stops sending it anything. The mark survives restarts. Once the account is paid for again, `ccx use` or `ccx login` brings it back.
+I have more accounts than I want to spend from, so `ccx disable` marks some `(inactive)` in `ccx list` and `ccx usage`, and the proxy stops sending them anything, autostart primes included. A running proxy picks it up on the next request and the mark survives restarts. At least one account has to stay in rotation. **Proxy only**, a session running straight off the login on disk keeps using that account.
+
+When Anthropic refuses an account's subscription, say because it dropped to the free tier, the proxy marks it inactive by itself.
+
+`ccx enable` brings an account back without switching to it. `ccx use` and `ccx login` bring it back too.
 
 ```powershell
-ccx use personal
+ccx disable work personal
+ccx enable work
 ```
 
 ## Burn
