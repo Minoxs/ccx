@@ -61,7 +61,7 @@ ccx use <name>           hold <name> until its 5h reset; a running proxy flips l
 ccx rm <name>            delete a saved profile
 ccx disable <name>...    take accounts out of the proxy's rotation
 ccx enable <name>...     put accounts back in rotation
-ccx burn [name|--off]    spend <name> first until its weekly window resets
+ccx burn [name...|--off] spend these first, in order, until their weekly resets
 ccx serve [--port N]     run the proxy; --autostart to stagger account windows
 ccx usage                live per-account usage
 ccx tokens               tokens used per account, and per day
@@ -126,10 +126,11 @@ ccx enable work
 
 ## Burn
 
-`ccx use` is where you want to be. `ccx burn` is for an account with weekly budget you know will go to waste: the proxy spends it ahead of the chosen account every time it has headroom, and falls back to the usual rotation while it is cooling down. It ends on its own when that account's weekly window resets. **Proxy only.**
+`ccx use` is where you want to be. `ccx burn` is for accounts with weekly budget you know will go to waste: the proxy spends them ahead of the chosen account every time they have headroom, and falls back to the usual rotation while they are cooling down. Give it several and it works through them in the order you typed. Each one ends on its own when that account's weekly window resets. Running it again replaces the whole list. **Proxy only.**
 
 ```powershell
 ccx burn personal         # spend personal first until its week resets
+ccx burn personal work    # personal, then work, then everything else
 ccx burn                  # what is burning, and until when
 ccx burn --off            # stop early
 ```
