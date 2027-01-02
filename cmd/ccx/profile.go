@@ -73,6 +73,24 @@ func (p paths) readProfile(name string) (Profile, error) {
 	return prof, nil
 }
 
+// readProfiles fails on the first bad name, so a typo in a list of accounts
+// changes none of them
+func (p paths) readProfiles(raw []string) ([]Profile, error) {
+	profs := make([]Profile, 0, len(raw))
+	for _, arg := range raw {
+		name, err := profileName(arg)
+		if err != nil {
+			return nil, err
+		}
+		prof, err := p.readProfile(name)
+		if err != nil {
+			return nil, err
+		}
+		profs = append(profs, prof)
+	}
+	return profs, nil
+}
+
 func (p paths) listProfiles() ([]Profile, error) {
 	entries, err := os.ReadDir(p.profilesDir)
 	if err != nil {

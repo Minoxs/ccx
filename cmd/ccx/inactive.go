@@ -3,10 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
-	"os"
+	"slices"
 )
 
 // orgDenied reports whether the upstream refused the account's subscription
@@ -32,8 +33,8 @@ func orgDenied(resp *http.Response) bool {
 	return v.Error.Details.Code == "oauth_not_allowed_for_organization"
 }
 
-// markInactive takes the account out of rotation until ccx use or a new sign-in
-// brings it back
+// markInactive takes the account out of rotation until ccx enable, ccx use or a
+// new sign-in brings it back
 func (m *manager) markInactive(name string) {
 	// A token refresh rewrites the same profile file
 	m.refreshMu.Lock()
@@ -53,8 +54,58 @@ func (m *manager) markInactive(name string) {
 		return
 	}
 	m.clearLimited(name)
-	if h, ok := readPin(m.p.holdFile()); ok && h.Name == name {
-		_ = os.Remove(m.p.holdFile())
-	}
+	_ = dropPin(m.p.holdFile(), name)
 	log.Printf("account %s: inactive, its organization does not allow OAuth", name)
+}
+
+func cmdDisable(p paths, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: ccx disable <name>...")
+	}
+	profs, err := p.readProfiles(args)
+	if err != nil {
+		return err
+	}
+	usable, err := p.usableProfiles()
+	if err != nil {
+		return err
+	}
+	// The proxy falls back to the chosen account when none is usable, which
+	// would spend an account disabled here
+	left := slices.DeleteFunc(usable, func(prof Profile) bool { return hasProfile(profs, prof.Name) })
+	if len(left) == 0 {
+		return fmt.Errorf("that leaves no account in rotation; nothing disabled")
+	}
+
+	for _, prof := range profs {
+		prof.Inactive = true
+		if err := p.saveProfile(prof); err != nil {
+			return err
+		}
+		for _, pin := range []string{p.holdFile(), p.burnFile()} {
+			if err := dropPin(pin, prof.Name); err != nil {
+				return err
+			}
+		}
+		fmt.Printf("disabled %q (%s)\n", prof.Name, prof.Email)
+	}
+	return nil
+}
+
+func cmdEnable(p paths, args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: ccx enable <name>...")
+	}
+	profs, err := p.readProfiles(args)
+	if err != nil {
+		return err
+	}
+	for _, prof := range profs {
+		prof.Inactive = false
+		if err := p.saveProfile(prof); err != nil {
+			return err
+		}
+		fmt.Printf("enabled %q (%s)\n", prof.Name, prof.Email)
+	}
+	return nil
 }

@@ -46,6 +46,15 @@ func writePin(path string, b pinState) error {
 	return os.WriteFile(path, data, 0o600)
 }
 
+// dropPin removes the pin when it names the account
+func dropPin(path, name string) error {
+	b, ok := readPin(path)
+	if !ok || b.Name != name {
+		return nil
+	}
+	return os.Remove(path)
+}
+
 // weekReset reads the account's upcoming weekly reset from a snapshot. A reset
 // already in the past belongs to a finished week and says nothing about the
 // current one.
@@ -115,7 +124,7 @@ func cmdBurn(p paths, args []string) error {
 		return err
 	}
 	if prof.Inactive {
-		return fmt.Errorf("%s is inactive; run: ccx use %s", name, name)
+		return fmt.Errorf("%s is inactive; run: ccx enable %s", name, name)
 	}
 	b := pinState{Name: name}
 	b.Until, _ = weekReset(p.readSnapshots()[name], now)

@@ -21,6 +21,8 @@ const usage = `ccx: switch Claude accounts inside a live session, via a local pr
   ccx current              the account logged in on disk right now
   ccx use <name>           swap the on-disk login to <name>; a running proxy also flips live
   ccx rm <name>            delete a saved profile
+  ccx disable <name>...    take accounts out of the proxy's rotation
+  ccx enable <name>...     put accounts back in rotation
   ccx burn [name|--off]    spend <name> first until its weekly window resets
   ccx serve [--port N]     run the proxy; add --autostart to stagger account windows
   ccx usage                live per-account usage, or the last observed when the query fails
@@ -64,6 +66,10 @@ func run(args []string) error {
 		return cmdUse(p, args[1:])
 	case "rm", "remove", "delete":
 		return cmdRemove(p, args[1:])
+	case "disable":
+		return cmdDisable(p, args[1:])
+	case "enable":
+		return cmdEnable(p, args[1:])
 	case "burn":
 		return cmdBurn(p, args[1:])
 	case "serve", "proxy":
