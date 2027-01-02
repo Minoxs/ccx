@@ -238,19 +238,21 @@ func indexOf(names []string, name string) int {
 }
 
 // resetOrder puts the active account first, then open windows by reset, then
-// closed ones by name. The active account moves to whichever resets soonest, so
-// autostart slots must follow reset order: name order would hand an account that
-// just closed a slot already past and leave it idle for most of a window
+// closed ones by name with burning accounts ahead. The active account moves to
+// whichever resets soonest, so autostart slots must follow reset order: putting
+// burning accounts ahead of open windows would hand an account that just closed
+// a slot already past and leave it idle for hours
 func (m *manager) resetOrder(profs []Profile, now time.Time) []string {
 	active := m.activeName()
+	burning := m.p.burning(now)
 	names := make([]string, 0, len(profs))
-	if hasProfile(profs, active) {
+	if hasProfile(profs, active) && m.leads(active, burning, now) {
 		names = append(names, active)
 	}
 	rest := len(names)
 	resets := map[string]time.Time{}
 	for _, prof := range profs {
-		if prof.Name == active {
+		if slices.Contains(names, prof.Name) {
 			continue
 		}
 		names = append(names, prof.Name)
@@ -267,7 +269,29 @@ func (m *manager) resetOrder(profs []Profile, now time.Time) []string {
 			}
 			return 1
 		}
-		return ra.Compare(rb)
+		if aOpen {
+			return ra.Compare(rb)
+		}
+		aBurns := slices.Contains(burning, a)
+		if aBurns == slices.Contains(burning, b) {
+			return 0
+		}
+		if aBurns {
+			return -1
+		}
+		return 1
 	})
 	return names
+}
+
+// leads reports whether the active account keeps the front of the order. A
+// closed one gives way to burning accounts, which open their windows first
+func (m *manager) leads(active string, burning []string, now time.Time) bool {
+	if len(burning) == 0 {
+		return true
+	}
+	if slices.Contains(burning, active) {
+		return true
+	}
+	return m.windowRunning(active, now)
 }
