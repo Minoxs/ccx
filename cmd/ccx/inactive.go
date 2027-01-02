@@ -82,10 +82,11 @@ func cmdDisable(p paths, args []string) error {
 		if err := p.saveProfile(prof); err != nil {
 			return err
 		}
-		for _, pin := range []string{p.holdFile(), p.burnFile()} {
-			if err := dropPin(pin, prof.Name); err != nil {
-				return err
-			}
+		if err := dropPin(p.holdFile(), prof.Name); err != nil {
+			return err
+		}
+		if err := p.dropBurn(prof.Name); err != nil {
+			return err
 		}
 		fmt.Printf("disabled %q (%s)\n", prof.Name, prof.Email)
 	}

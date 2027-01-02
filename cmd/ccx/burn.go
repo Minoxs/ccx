@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 )
 
@@ -35,11 +36,12 @@ func readPin(path string) (pinState, bool) {
 	return b, b.Name != ""
 }
 
-func writePin(path string, b pinState) error {
+// writePin stores one pin, or the list of them that makes up a burn
+func writePin(path string, pin any) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	data, err := json.Marshal(b)
+	data, err := json.Marshal(pin)
 	if err != nil {
 		return err
 	}
@@ -66,30 +68,60 @@ func weekReset(snap usageSnapshot, now time.Time) (time.Time, bool) {
 	return reset, true
 }
 
-// burning is the account to spend first, or "" when none is set or its week
-// has reset.
-func (m *manager) burning(now time.Time) string {
-	b, ok := readPin(m.p.burnFile())
-	if !ok || !b.live(now) {
-		return ""
+// liveBurns lists the burns whose week has not reset, in the order to spend
+// them
+func (p paths) liveBurns(now time.Time) []pinState {
+	data, err := os.ReadFile(p.burnFile())
+	if err != nil {
+		return nil
 	}
-	return b.Name
+	var burns []pinState
+	if err := json.Unmarshal(data, &burns); err != nil {
+		return nil
+	}
+	return slices.DeleteFunc(burns, func(b pinState) bool { return !b.live(now) })
+}
+
+// burning names the accounts to spend first, in order
+func (p paths) burning(now time.Time) []string {
+	var names []string
+	for _, b := range p.liveBurns(now) {
+		names = append(names, b.Name)
+	}
+	return names
+}
+
+func (p paths) dropBurn(name string) error {
+	burns := p.liveBurns(time.Now())
+	left := slices.DeleteFunc(slices.Clone(burns), func(b pinState) bool { return b.Name == name })
+	if len(left) == len(burns) {
+		return nil
+	}
+	return writePin(p.burnFile(), left)
 }
 
 // pinBurn fixes the burn's end at the weekly reset the account just reported.
 // Pinning once matters: the header rolls forward to next week the moment this
 // one resets, so re-reading it would keep the burn alive forever.
 func (m *manager) pinBurn(account string, snap usageSnapshot) {
-	b, ok := readPin(m.p.burnFile())
-	if !ok || b.Name != account || !b.Until.IsZero() {
+	// Accounts answering at the same time rewrite the same list
+	m.burnMu.Lock()
+	defer m.burnMu.Unlock()
+
+	burns := m.p.liveBurns(snap.ObservedAt)
+	i := slices.IndexFunc(burns, func(b pinState) bool { return b.Name == account })
+	if i < 0 {
+		return
+	}
+	if !burns[i].Until.IsZero() {
 		return
 	}
 	reset, ok := weekReset(snap, snap.ObservedAt)
 	if !ok {
 		return
 	}
-	b.Until = reset
-	if err := writePin(m.p.burnFile(), b); err != nil {
+	burns[i].Until = reset
+	if err := writePin(m.p.burnFile(), burns); err != nil {
 		log.Printf("burn %s: %v", account, err)
 		return
 	}
@@ -99,12 +131,7 @@ func (m *manager) pinBurn(account string, snap usageSnapshot) {
 func cmdBurn(p paths, args []string) error {
 	now := time.Now()
 	if len(args) == 0 {
-		b, ok := readPin(p.burnFile())
-		if !ok || !b.live(now) {
-			fmt.Println("not burning")
-			return nil
-		}
-		fmt.Println(burnLine(b, now))
+		printBurns(p.liveBurns(now), now)
 		return nil
 	}
 	if args[0] == "--off" {
@@ -115,24 +142,38 @@ func cmdBurn(p paths, args []string) error {
 		return nil
 	}
 
-	name, err := profileName(args[0])
+	profs, err := p.readProfiles(args)
 	if err != nil {
 		return err
 	}
-	prof, err := p.loadProfile(name)
-	if err != nil {
+	snaps := p.readSnapshots()
+	var burns []pinState
+	for _, prof := range profs {
+		if prof.Inactive {
+			return fmt.Errorf("%s is inactive; run: ccx enable %s", prof.Name, prof.Name)
+		}
+		if slices.ContainsFunc(burns, func(b pinState) bool { return b.Name == prof.Name }) {
+			continue
+		}
+		b := pinState{Name: prof.Name}
+		b.Until, _ = weekReset(snaps[prof.Name], now)
+		burns = append(burns, b)
+	}
+	if err := writePin(p.burnFile(), burns); err != nil {
 		return err
 	}
-	if prof.Inactive {
-		return fmt.Errorf("%s is inactive; run: ccx enable %s", name, name)
-	}
-	b := pinState{Name: name}
-	b.Until, _ = weekReset(p.readSnapshots()[name], now)
-	if err := writePin(p.burnFile(), b); err != nil {
-		return err
-	}
-	fmt.Println(burnLine(b, now))
+	printBurns(burns, now)
 	return nil
+}
+
+func printBurns(burns []pinState, now time.Time) {
+	if len(burns) == 0 {
+		fmt.Println("not burning")
+		return
+	}
+	for _, b := range burns {
+		fmt.Println(burnLine(b, now))
+	}
 }
 
 func burnLine(b pinState, now time.Time) string {

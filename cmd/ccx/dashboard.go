@@ -96,7 +96,7 @@ func (d *dashboard) draw(now time.Time) {
 		lines = append(lines, "", "no saved accounts. run: ccx add <name>")
 	}
 	serving := d.mgr.servingName()
-	burning := d.mgr.burning(now)
+	burning := d.mgr.p.burning(now)
 	for _, prof := range profs {
 		lines = append(lines, "")
 		lines = append(lines, d.accountLines(prof, serving, burning, now)...)
@@ -125,7 +125,7 @@ func (d *dashboard) tokenLines(now time.Time) []string {
 	return append([]string{title}, columnChart(hours, 4, first, "now")...)
 }
 
-func (d *dashboard) accountLines(prof Profile, serving, burning string, now time.Time) []string {
+func (d *dashboard) accountLines(prof Profile, serving string, burning []string, now time.Time) []string {
 	if prof.Inactive {
 		return []string{styleDim + "  " + prof.Name + "  " + prof.Email + "  inactive" + styleReset}
 	}
@@ -140,7 +140,7 @@ func (d *dashboard) accountLines(prof Profile, serving, burning string, now time
 	if prof.Name == serving {
 		title += styleCyan + "  in use" + styleReset
 	}
-	if prof.Name == burning {
+	if slices.Contains(burning, prof.Name) {
 		title += styleYellow + "  burning" + styleReset
 	}
 	if snap.Model != "" {

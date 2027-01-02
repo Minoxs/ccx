@@ -56,6 +56,7 @@ type manager struct {
 
 	refreshMu sync.Mutex
 	liveMu    sync.Mutex
+	burnMu    sync.Mutex
 }
 
 func (p paths) activeFile() string { return filepath.Join(p.claudeDir, "switcher", "active") }
@@ -142,7 +143,7 @@ func (m *manager) switchTo(name string) error {
 	return m.p.writeActive(name)
 }
 
-// candidates lists the accounts to try for a request: the burn account first,
+// candidates lists the accounts to try for a request: the burn accounts first,
 // then the active one, then the rest by name, dropping any still inside a
 // rate-limit cooldown. When every account is cooling down it returns the single
 // one that resets soonest, so a fully-limited fleet stops rotating and parks
@@ -166,8 +167,10 @@ func (m *manager) candidates() []string {
 	}
 
 	ordered := make([]string, 0, len(profs)+1)
-	if burn := m.burning(now); hasProfile(profs, burn) {
-		ordered = append(ordered, burn)
+	for _, burn := range m.p.burning(now) {
+		if hasProfile(profs, burn) {
+			ordered = append(ordered, burn)
+		}
 	}
 	if hasProfile(profs, active) && !slices.Contains(ordered, active) {
 		ordered = append(ordered, active)

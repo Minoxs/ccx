@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,7 +24,7 @@ const usage = `ccx: switch Claude accounts inside a live session, via a local pr
   ccx rm <name>            delete a saved profile
   ccx disable <name>...    take accounts out of the proxy's rotation
   ccx enable <name>...     put accounts back in rotation
-  ccx burn [name|--off]    spend <name> first until its weekly window resets
+  ccx burn [name...|--off] spend these first, in order, until their weekly resets
   ccx serve [--port N]     run the proxy; add --autostart to stagger account windows
   ccx usage                live per-account usage, or the last observed when the query fails
   ccx tokens               tokens used per account, and per day
@@ -291,11 +292,7 @@ func cmdUsage(p paths) error {
 	} else {
 		fmt.Println("proxy down; (in use) = account logged in on disk")
 	}
-	burn := ""
-	if b, ok := readPin(p.burnFile()); ok && b.live(time.Now()) {
-		burn = b.Name
-	}
-	renderUsage(accounts, burn)
+	renderUsage(accounts, p.burning(time.Now()))
 	return nil
 }
 
@@ -341,7 +338,7 @@ func readUsageDisk(p paths) (map[string]usageAccount, error) {
 	return out, nil
 }
 
-func renderUsage(accounts map[string]usageAccount, burn string) {
+func renderUsage(accounts map[string]usageAccount, burning []string) {
 	names := make([]string, 0, len(accounts))
 	for name := range accounts {
 		names = append(names, name)
@@ -359,7 +356,7 @@ func renderUsage(accounts map[string]usageAccount, burn string) {
 		if a.Active {
 			mark = " (in use)"
 		}
-		if name == burn {
+		if slices.Contains(burning, name) {
 			mark += " (burning)"
 		}
 		fmt.Printf("%s  %s%s\n", name, a.Email, mark)
