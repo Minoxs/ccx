@@ -137,7 +137,7 @@ ccx burn --off            # stop early
 
 ## Autostart
 
-Anthropic resets a subscription's usage window five hours after its first request, so an idle account's budget is only budget once you have spent a request to open the window. `--autostart` sends each saved account a minimal priming request and staggers them by `5h / N`, so their windows reset at different times instead of all at once and you always have an account with headroom. During a burn the other accounts still get primed, after the burning ones, so they are ready when the burning ones run out.
+Anthropic resets a subscription's usage window five hours after its first request, so an idle account's budget is only budget once you have spent a request to open the window. `--autostart` sends each saved account a minimal priming request and staggers them by `5h / N`, so their windows reset at different times instead of all at once and you always have an account with headroom. During a burn the burning accounts are the ones spread out, `5h / burning` apart, and the others get primed in between so they are ready when the burning ones run out. An open window can't be moved, so after starting or stopping a burn some accounts sit idle for a bit while the spacing evens out. A request that needs one of them opens it anyway.
 
 `ccx install` registers a logon task that runs `ccx serve --hidden --autostart`, so the proxy is up before you open Claude Code and no console window shows. **Windows only.** After rebuilding the binary, `ccx restart` repoints the task at it and cycles the proxy without a logout. `ccx uninstall` drops the task.
 
