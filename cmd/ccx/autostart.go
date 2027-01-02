@@ -26,9 +26,8 @@ const autostartRetryGap = 10 * time.Minute
 // prime carries it verbatim and asks for a one-word reply.
 const primeBody = `{"model":"claude-haiku-4-5","max_tokens":5,"system":[{"type":"text","text":"You are Claude Code, Anthropic's official CLI for Claude."}],"messages":[{"role":"user","content":"emit hi and stop"}]}`
 
-// runAutostart keeps every account's usage window running and staggered. The
-// active account anchors the schedule at its real window start, and each other
-// account is offset by window/N so their resets spread evenly across the window.
+// runAutostart keeps every account's usage window running, with the resets of
+// the accounts being spent spread evenly across the window
 func (m *manager) runAutostart(upstream *url.URL, beta string) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
@@ -45,36 +44,72 @@ func (m *manager) autostartTick(upstream *url.URL, beta string) {
 	}
 	now := time.Now()
 	m.followSoonest(now)
-	order := m.resetOrder(profs, now)
-	offset := primeWindow / time.Duration(len(order))
-
-	ref := m.referenceStart(order[0], now)
-	pos := now.Sub(ref) % primeWindow
-	for i, name := range order {
-		phase := time.Duration(i) * offset
-		if pos < phase || pos >= phase+offset {
-			continue
-		}
-		if m.windowRunning(name, now) {
-			continue
-		}
-		if !m.shouldPrime(name, now) {
-			continue
-		}
-		if err := m.prime(upstream, beta, name); err != nil {
-			log.Printf("prime %s: %v", name, err)
+	for _, group := range m.primeGroups(profs, now) {
+		for _, name := range group.names {
+			if m.windowRunning(name, now) {
+				continue
+			}
+			if m.primeDue(group, now).After(now) {
+				break
+			}
+			if !m.shouldPrime(name, now) {
+				continue
+			}
+			if err := m.prime(upstream, beta, name); err != nil {
+				log.Printf("prime %s: %v", name, err)
+			}
 		}
 	}
 }
 
-// referenceStart is the instant the schedule offsets from: the active account's
-// current window start when one is running, otherwise now so the active account
-// primes immediately and the rest fall in behind it.
-func (m *manager) referenceStart(active string, now time.Time) time.Time {
-	if reset, ok := m.windowReset(active, now); ok && reset.After(now) {
-		return reset.Add(-primeWindow)
+// primeGroup is a set of accounts whose windows open at least gap after the
+// latest window opened by any account in behind
+type primeGroup struct {
+	names  []string
+	behind []string
+	gap    time.Duration
+}
+
+// primeGroups spaces the accounts being spent evenly across the window. During a
+// burn those are the burning ones, and the others open in between them
+func (m *manager) primeGroups(profs []Profile, now time.Time) []primeGroup {
+	order := m.resetOrder(profs, now)
+	burning := m.p.burning(now)
+	var burns, others []string
+	for _, name := range order {
+		if slices.Contains(burning, name) {
+			burns = append(burns, name)
+			continue
+		}
+		others = append(others, name)
 	}
-	return now
+	if len(burns) == 0 {
+		return []primeGroup{{names: order, behind: order, gap: primeWindow / time.Duration(len(order))}}
+	}
+	gap := primeWindow / time.Duration(len(burns))
+	perGap := (len(others) + len(burns) - 1) / len(burns)
+	return []primeGroup{
+		{names: burns, behind: burns, gap: gap},
+		{names: others, behind: order, gap: gap / time.Duration(perGap+1)},
+	}
+}
+
+// primeDue is when the group may open its next window. Waiting for the gap even
+// with a closed account is what evens out windows that opened too close together
+func (m *manager) primeDue(group primeGroup, now time.Time) time.Time {
+	due := now
+	var latest time.Time
+	for _, name := range group.behind {
+		reset, ok := m.windowReset(name, now)
+		if !ok || !reset.After(now) {
+			continue
+		}
+		if start := reset.Add(-primeWindow); start.After(latest) {
+			latest = start
+			due = start.Add(group.gap)
+		}
+	}
+	return due
 }
 
 // windowRunning reports whether the account's usage window is still open, read
@@ -192,8 +227,7 @@ func (m *manager) prime(upstream *url.URL, beta, name string) error {
 	return nil
 }
 
-// nextPrime is the instant autostart will next consider priming the account,
-// the start of its stagger slot within the current window cycle. It reports
+// nextPrime estimates when autostart will next prime the account. It reports
 // false when autostart is off, so callers can tell "not scheduled" from "due".
 func (m *manager) nextPrime(name string, now time.Time) (time.Time, bool) {
 	if !m.autostart {
@@ -203,56 +237,43 @@ func (m *manager) nextPrime(name string, now time.Time) (time.Time, bool) {
 	if err != nil || len(profs) == 0 {
 		return time.Time{}, false
 	}
-	order := m.resetOrder(profs, now)
-	idx := indexOf(order, name)
-	if idx < 0 {
-		return time.Time{}, false
-	}
 	// An open window is never reprimed, so the soonest a prime can land is when
-	// it closes; the slot time alone would show a prime the tick would skip
+	// it closes
 	if reset, ok := m.windowReset(name, now); ok && reset.After(now) {
 		return reset, true
 	}
-	offset := primeWindow / time.Duration(len(order))
-	ref := m.referenceStart(order[0], now)
-	pos := now.Sub(ref) % primeWindow
-	slot := time.Duration(idx) * offset
-
-	switch {
-	case pos < slot:
-		return now.Add(slot - pos), true
-	case pos < slot+offset:
-		return now, true
-	default:
-		return now.Add(primeWindow - pos + slot), true
-	}
-}
-
-func indexOf(names []string, name string) int {
-	for i, n := range names {
-		if n == name {
-			return i
+	for _, group := range m.primeGroups(profs, now) {
+		if !slices.Contains(group.names, name) {
+			continue
+		}
+		at := m.primeDue(group, now)
+		if at.Before(now) {
+			at = now
+		}
+		for _, ahead := range group.names {
+			if ahead == name {
+				return at, true
+			}
+			if !m.windowRunning(ahead, now) {
+				at = at.Add(group.gap)
+			}
 		}
 	}
-	return -1
+	return time.Time{}, false
 }
 
 // resetOrder puts the active account first, then open windows by reset, then
-// closed ones by name with burning accounts ahead. The active account moves to
-// whichever resets soonest, so autostart slots must follow reset order: putting
-// burning accounts ahead of open windows would hand an account that just closed
-// a slot already past and leave it idle for hours
+// closed ones by name
 func (m *manager) resetOrder(profs []Profile, now time.Time) []string {
 	active := m.activeName()
-	burning := m.p.burning(now)
 	names := make([]string, 0, len(profs))
-	if hasProfile(profs, active) && m.leads(active, burning, now) {
+	if hasProfile(profs, active) {
 		names = append(names, active)
 	}
 	rest := len(names)
 	resets := map[string]time.Time{}
 	for _, prof := range profs {
-		if slices.Contains(names, prof.Name) {
+		if prof.Name == active {
 			continue
 		}
 		names = append(names, prof.Name)
@@ -269,29 +290,7 @@ func (m *manager) resetOrder(profs []Profile, now time.Time) []string {
 			}
 			return 1
 		}
-		if aOpen {
-			return ra.Compare(rb)
-		}
-		aBurns := slices.Contains(burning, a)
-		if aBurns == slices.Contains(burning, b) {
-			return 0
-		}
-		if aBurns {
-			return -1
-		}
-		return 1
+		return ra.Compare(rb)
 	})
 	return names
-}
-
-// leads reports whether the active account keeps the front of the order. A
-// closed one gives way to burning accounts, which open their windows first
-func (m *manager) leads(active string, burning []string, now time.Time) bool {
-	if len(burning) == 0 {
-		return true
-	}
-	if slices.Contains(burning, active) {
-		return true
-	}
-	return m.windowRunning(active, now)
 }

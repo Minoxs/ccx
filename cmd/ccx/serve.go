@@ -487,7 +487,7 @@ func cmdServe(p paths, args []string) error {
 
 	if autostart {
 		if profs, err := mgr.p.usableProfiles(); err == nil && len(profs) > 0 {
-			fmt.Printf("autostart: priming idle accounts, offset %s\n", shortDur(primeWindow/time.Duration(len(profs))))
+			fmt.Printf("autostart: priming idle accounts, offset %s\n", shortDur(mgr.primeGroups(profs, time.Now())[0].gap))
 		}
 	}
 	return srv.Serve(ln)
